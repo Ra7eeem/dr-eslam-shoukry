@@ -1,0 +1,46 @@
+appId: com.nafs.dromar.desktop
+productName: ميدورا الدكتور إسلام شكري
+copyright: Copyright © 2026 ميدورا الدكتور إسلام شكري
+
+directories:
+  output: dist-installer
+  buildResources: resources
+
+files:
+  - "dist/**/*"
+  - "package.json"
+
+extraResources:
+  - from: "resources/bin/node.exe"
+    to: "bin/node.exe"
+  - from: "resources/server"
+    to: "server"
+    filter: ["**/*"]
+  - from: "ui/.next/standalone"
+    to: "frontend"
+    filter: ["**/*"]
+
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: dir
+      arch:
+        - x64
+  icon: resources/icon.ico
+  artifactName: "Medora-Dr-Islam-Shoukry-Setup-${version}.${ext}"
+
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  perMachine: true
+  include: resources/installer.nsh
+  installerIcon: resources/icon.ico
+  uninstallerIcon: resources/icon.ico
+  installerHeaderIcon: resources/icon.ico
+  createDesktopShortcut: always
+  createStartMenuShortcut: true
+  shortcutName: ميدورا الدكتور إسلام شكري
+  runAfterFinish: true
+  deleteAppDataOnUninstall: false
