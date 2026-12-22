@@ -344,7 +344,7 @@ function buildMenu() {
                   ? dialog.showMessageBox(mainWindow, opts)
                   : dialog.showMessageBox(opts);
               const res = await autoUpdater.checkForUpdates();
-              if (!res || !res.downloadPromise) {
+              if (!res || (!res.isUpdateAvailable && !res.downloadPromise)) {
                 isManualUpdateCheck = false;
                 showMsg({
                   type: 'info',
@@ -912,13 +912,19 @@ function setupAutoUpdater() {
     appLog('ℹ️ [AUTO-UPDATE] Skipping auto-updater in dev mode (app.isPackaged=false).');
     return;
   }
-  const appUpdateCfg = path.join(process.resourcesPath || '', 'app-update.yml');
-  if (!fs.existsSync(appUpdateCfg)) {
-    appLog('ℹ️ [AUTO-UPDATE] No standalone app-update.yml configured for Dr. Islam Shoukry Clinic build. Skipping auto-updater.');
-    return;
-  }
 
   try {
+    const appUpdateCfg = path.join(process.resourcesPath || '', 'app-update.yml');
+    if (!fs.existsSync(appUpdateCfg)) {
+      appLog('ℹ️ [AUTO-UPDATE] app-update.yml not found; configuring GitHub feed URL directly.');
+      autoUpdater.setFeedURL({
+        provider: 'github',
+        owner: 'Ra7eeem',
+        repo: 'dr-eslam-shoukry',
+        releaseType: 'release',
+      });
+    }
+
     autoUpdater.autoDownload = true;
     autoUpdater.autoInstallOnAppQuit = true;
     autoUpdater.disableDifferentialDownload = true;
@@ -1021,7 +1027,11 @@ ipcMain.handle('app:check-for-updates', async () => {
   }
   try {
     const result = await autoUpdater.checkForUpdates();
-    return { status: 'success', updateInfo: result?.updateInfo };
+    return {
+      status: 'success',
+      isUpdateAvailable: Boolean(result?.isUpdateAvailable),
+      updateInfo: result?.updateInfo,
+    };
   } catch (err: any) {
     return { status: 'error', message: err?.message };
   }

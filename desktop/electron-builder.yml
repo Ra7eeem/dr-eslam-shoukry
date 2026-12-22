@@ -2,6 +2,12 @@ appId: com.nafs.dromar.desktop
 productName: ميدورا الدكتور إسلام شكري
 copyright: Copyright © 2026 ميدورا الدكتور إسلام شكري
 
+publish:
+  provider: github
+  owner: Ra7eeem
+  repo: dr-eslam-shoukry
+  releaseType: release
+
 directories:
   output: dist-installer
   buildResources: resources
