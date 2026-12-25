@@ -42,12 +42,32 @@ function supervisorLog(msg: string) {
 
 export class ProcessSupervisor {
   private static children: ChildProcess[] = [];
+  private static backendChild: ChildProcess | null = null;
+  private static frontendChild: ChildProcess | null = null;
+  private static lastBackendError = '';
+  private static lastFrontendError = '';
   private static hasStopped = false;
   private static startedBackendServer = false;
   private static activeFrontendPort = 3020;
 
   static getFrontendPort(): number {
     return this.activeFrontendPort;
+  }
+
+  static getBackendChild(): ChildProcess | null {
+    return this.backendChild;
+  }
+
+  static getFrontendChild(): ChildProcess | null {
+    return this.frontendChild;
+  }
+
+  static getLastBackendError(): string {
+    return this.lastBackendError;
+  }
+
+  static getLastFrontendError(): string {
+    return this.lastFrontendError;
   }
 
   static canBindPort(port: number, host = '127.0.0.1'): Promise<boolean> {
@@ -110,38 +130,83 @@ export class ProcessSupervisor {
   }
 
   static async waitForPort(port: number, host = '127.0.0.1', timeoutMs = 45000): Promise<boolean> {
+    const res = await this.waitForServiceReady(port, host, timeoutMs, null);
+    return res.ready;
+  }
+
+  static async waitForServiceReady(
+    port: number,
+    host = '127.0.0.1',
+    timeoutMs = 120000,
+    child: ChildProcess | null = null,
+    healthPath?: string
+  ): Promise<{ ready: boolean; exitedEarly: boolean; exitCode: number | null }> {
     const startTime = Date.now();
     let attempt = 0;
+    let lastHttpProbeAt = 0;
     while (Date.now() - startTime < timeoutMs) {
-      const isListening = await this.checkPortOnce(port, host, 250);
-      if (isListening) return true;
-      if (host === '127.0.0.1' && attempt % 4 === 3) {
-        const isLocalhost = await this.checkPortOnce(port, 'localhost', 250);
-        if (isLocalhost) return true;
+      if (child && child.exitCode !== null) {
+        return { ready: false, exitedEarly: true, exitCode: child.exitCode };
       }
+
+      const isListening = await this.checkPortOnce(port, host, 250);
+      if (isListening) {
+        if (!healthPath) {
+          return { ready: true, exitedEarly: false, exitCode: null };
+        }
+        const now = Date.now();
+        if (now - lastHttpProbeAt >= 500) {
+          lastHttpProbeAt = now;
+          const ok = await this.isHttpHealthy(port, healthPath);
+          if (ok) {
+            return { ready: true, exitedEarly: false, exitCode: null };
+          }
+        }
+      }
+
+      if (!isListening && host === '127.0.0.1' && attempt % 4 === 3) {
+        const isLocalhost = await this.checkPortOnce(port, 'localhost', 250);
+        if (isLocalhost) {
+          if (!healthPath || (await this.isHttpHealthy(port, healthPath))) {
+            return { ready: true, exitedEarly: false, exitCode: null };
+          }
+        }
+      }
+
       attempt++;
-      await new Promise((r) => setTimeout(r, 150));
+      await new Promise((r) => setTimeout(r, 200));
     }
-    return false;
+    return {
+      ready: false,
+      exitedEarly: Boolean(child && child.exitCode !== null),
+      exitCode: child?.exitCode ?? null,
+    };
   }
 
   static killPort(port: number) {
     if (process.platform === 'win32') {
       try {
-        const out = require('child_process').execSync(`netstat -ano | findstr :${port} | findstr LISTENING`, {
+        const out = require('child_process').execSync('netstat -ano -p tcp', {
           encoding: 'utf8',
           stdio: ['ignore', 'pipe', 'ignore'],
         });
-        const lines = out.trim().split('\n');
-        for (const line of lines) {
-          const parts = line.trim().split(/\s+/);
-          const pid = parts[parts.length - 1];
-          if (pid && Number(pid) > 0 && Number(pid) !== process.pid) {
-            try {
-              supervisorLog(`🛑 [SUPERVISOR] Freeing port ${port} by terminating PID ${pid}`);
-              require('child_process').execSync(`taskkill /pid ${pid} /f /t`, { stdio: 'ignore' });
-            } catch {}
+        const portSuffixRx = new RegExp(`:${port}$`);
+        const pids = new Set<string>();
+        for (const rawLine of out.split(/\r?\n/)) {
+          const line = rawLine.trim();
+          if (!line || !/\bLISTENING\b/i.test(line)) continue;
+          const parts = line.split(/\s+/);
+          const localAddr = parts[1] || '';
+          const pid = parts[parts.length - 1] || '';
+          if (portSuffixRx.test(localAddr) && pid && /^\d+$/.test(pid) && Number(pid) > 0 && Number(pid) !== process.pid) {
+            pids.add(pid);
           }
+        }
+        for (const pid of pids) {
+          try {
+            supervisorLog(`🛑 [SUPERVISOR] Freeing exact port ${port} by terminating PID ${pid}`);
+            require('child_process').execSync(`taskkill /pid ${pid} /f /t`, { stdio: 'ignore' });
+          } catch {}
         }
       } catch {}
     }
@@ -149,7 +214,8 @@ export class ProcessSupervisor {
 
   static async isHttpHealthy(port: number, path = '/health'): Promise<boolean> {
     return new Promise<boolean>((resolve) => {
-      const req = http.get({ host: '127.0.0.1', port, path, timeout: 1500 }, (res) => {
+      const req = http.get({ host: '127.0.0.1', port, path, timeout: 3500 }, (res) => {
+        res.resume();
         resolve(Boolean(res.statusCode && res.statusCode >= 200 && res.statusCode < 500));
       });
       req.on('error', () => resolve(false));
@@ -270,23 +336,34 @@ export class ProcessSupervisor {
   }
 
   static async startServerBackend(projectRoot: string): Promise<ChildProcess | null> {
+    this.lastBackendError = '';
     const isAlreadyRunning = await this.checkPortOnce(4020, '127.0.0.1', 250);
     if (isAlreadyRunning) {
       const healthy = await this.isHttpHealthy(4020, '/health');
-      if (healthy) {
-        supervisorLog('✅ [SUPERVISOR] Central Express API Server is already running and healthy on port 4020.');
+      if (healthy && !app.isPackaged) {
+        supervisorLog('✅ [SUPERVISOR] Central Express API Server is already running and healthy on port 4020 (dev).');
+        this.backendChild = null;
         return null;
       }
-      supervisorLog('⚠️ [SUPERVISOR] Port 4020 is occupied by an unresponsive process. Terminating old process...');
+      supervisorLog(
+        healthy
+          ? '🔄 [SUPERVISOR] Replacing leftover packaged API process on port 4020 with current build...'
+          : '⚠️ [SUPERVISOR] Port 4020 is occupied by an unresponsive process. Terminating old process...'
+      );
       this.killPort(4020);
-      await new Promise((r) => setTimeout(r, 2000));
-      // تحقق ثانٍ — إذا لا يزال محتلاً أعد المحاولة
-      const stillOccupied = await this.checkPortOnce(4020, '127.0.0.1');
+      await new Promise((r) => setTimeout(r, 1200));
+      const stillOccupied = await this.checkPortOnce(4020, '127.0.0.1', 250);
       if (stillOccupied) {
         supervisorLog('⚠️ [SUPERVISOR] Port 4020 still occupied after first kill, retrying...');
         this.killPort(4020);
-        await new Promise((r) => setTimeout(r, 2500));
+        await new Promise((r) => setTimeout(r, 1500));
       }
+    }
+
+    const canBindApi = await this.canBindPort(4020, '0.0.0.0');
+    if (!canBindApi) {
+      await this.releaseWindowsPortExclusion(4020);
+      await new Promise((r) => setTimeout(r, 300));
     }
     supervisorLog('🚀 [SUPERVISOR] Starting Central Express API Server in background...');
     const resourcesDir = this.getResourcesDir(projectRoot);
@@ -336,7 +413,7 @@ export class ProcessSupervisor {
     const defaultStorage = fs.existsSync('D:\\') ? 'D:/ClinicDrOmarData/uploads' : 'C:/ClinicDrOmarData/uploads';
 
     const isRunningDevServer = !app.isPackaged || !scriptPath;
-    const backendHeapMb = isRunningDevServer ? 1024 : IS_LOW_SPEC_PC ? 384 : 512;
+    const backendHeapMb = isRunningDevServer ? 1024 : IS_LOW_SPEC_PC ? 512 : 640;
 
     const child = spawn(command, args, {
       cwd,
@@ -371,11 +448,19 @@ export class ProcessSupervisor {
     child.stderr?.on('data', (data) => {
       const text = data.toString().trim();
       if (!text || text.includes('injected env')) return;
-      supervisorLog(`[API-ERR] ${text.slice(0, 800)}`);
+      this.lastBackendError = text.slice(0, 800);
+      supervisorLog(`[API-ERR] ${this.lastBackendError}`);
+    });
+
+    child.on('exit', (code, signal) => {
+      if (code !== 0 && code !== null) {
+        supervisorLog(`❌ [API-EXIT] Backend exited early (code=${code}, signal=${signal || 'none'})`);
+      }
     });
 
     this.hasStopped = false;
     this.startedBackendServer = true;
+    this.backendChild = child;
     this.children.push(child);
     return child;
   }
@@ -429,15 +514,21 @@ export class ProcessSupervisor {
   }
 
   static async startNextFrontend(projectRoot: string, apiUrl = 'http://127.0.0.1:4020/api/v1'): Promise<ChildProcess | null> {
+    this.lastFrontendError = '';
     const isAlreadyRunning = await this.checkPortOnce(3020, '127.0.0.1', 250);
     if (isAlreadyRunning) {
       const healthy = await this.isHttpHealthy(3020, '/');
-      if (healthy) {
+      if (healthy && !app.isPackaged) {
         this.activeFrontendPort = 3020;
-        supervisorLog('✅ [SUPERVISOR] Next.js UI Frontend is already running and healthy on port 3020.');
+        this.frontendChild = null;
+        supervisorLog('✅ [SUPERVISOR] Next.js UI Frontend is already running and healthy on port 3020 (dev).');
         return null;
       }
-      supervisorLog('⚠️ [SUPERVISOR] Port 3020 is occupied by an unresponsive process. Terminating old process...');
+      supervisorLog(
+        healthy
+          ? '🔄 [SUPERVISOR] Replacing leftover packaged Next.js process on port 3020 with current build...'
+          : '⚠️ [SUPERVISOR] Port 3020 is occupied by an unresponsive process. Terminating old process...'
+      );
       this.killPort(3020);
       await new Promise((r) => setTimeout(r, 1000));
       const stillOccupied = await this.checkPortOnce(3020, '127.0.0.1', 250);
@@ -452,7 +543,9 @@ export class ProcessSupervisor {
     const canBindDefault = await this.canBindPort(3020, '127.0.0.1');
     if (!canBindDefault) {
       await this.releaseWindowsPortExclusion(3020);
-      uiPort = await this.findAvailablePort(3020, '127.0.0.1');
+      await new Promise((r) => setTimeout(r, 300));
+      const retryBindDefault = await this.canBindPort(3020, '127.0.0.1');
+      uiPort = retryBindDefault ? 3020 : await this.findAvailablePort(3020, '127.0.0.1');
     }
     this.activeFrontendPort = uiPort;
     if (uiPort !== 3020) {
@@ -504,7 +597,7 @@ export class ProcessSupervisor {
     const socketUrl = apiUrl.replace(/\/api\/v1\/?$/, '');
 
     const isRunningNextDev = !app.isPackaged || !resolved;
-    const frontendHeapMb = isRunningNextDev ? 2048 : IS_LOW_SPEC_PC ? 384 : 512;
+    const frontendHeapMb = isRunningNextDev ? 2048 : IS_LOW_SPEC_PC ? 512 : 640;
 
     const child = spawn(command, args, {
       cwd,
@@ -536,10 +629,18 @@ export class ProcessSupervisor {
     child.stderr?.on('data', (data) => {
       const text = data.toString().trim();
       if (!text) return;
-      supervisorLog(`[NEXT-ERR] ${text.slice(0, 800)}`);
+      this.lastFrontendError = text.slice(0, 800);
+      supervisorLog(`[NEXT-ERR] ${this.lastFrontendError}`);
+    });
+
+    child.on('exit', (code, signal) => {
+      if (code !== 0 && code !== null) {
+        supervisorLog(`❌ [NEXT-EXIT] Frontend exited early (code=${code}, signal=${signal || 'none'})`);
+      }
     });
 
     this.hasStopped = false;
+    this.frontendChild = child;
     this.children.push(child);
     return child;
   }
@@ -564,6 +665,8 @@ export class ProcessSupervisor {
       }
     }
     this.children = [];
+    this.backendChild = null;
+    this.frontendChild = null;
     this.killPort(this.activeFrontendPort);
     if (this.startedBackendServer) {
       this.killPort(4020);

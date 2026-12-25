@@ -1,6 +1,6 @@
 {
   "name": "dr-omar-clinic-desktop",
-  "version": "1.0.29",
+  "version": "1.0.30",
   "description": "Dr. Omar Clinic Desktop Application for Windows",
   "main": "dist/main/index.js",
   "author": "Clinic Team",

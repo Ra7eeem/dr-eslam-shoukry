@@ -12,7 +12,7 @@ const nextConfig: NextConfig = {
   experimental: {
     agentFeedback: true,
     staleTimes: {
-      dynamic: 20,
+      dynamic: 0,
       static: 180,
     },
   },
