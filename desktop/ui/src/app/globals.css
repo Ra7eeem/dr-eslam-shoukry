@@ -186,7 +186,7 @@
   }
   html {
     @apply font-sans;
-    scroll-behavior: smooth;
+    scroll-behavior: auto;
   }
   body {
     @apply bg-background text-foreground antialiased;
@@ -262,4 +262,25 @@
     break-after: avoid !important;
     display: flex !important;
   }
+}
+
+/* ─── Low-Spec Clinic PC Rendering Optimizations ───────────────────────────── */
+.backdrop-blur,
+.backdrop-blur-xs,
+.backdrop-blur-sm,
+.backdrop-blur-md,
+.backdrop-blur-lg,
+.backdrop-blur-xl {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+.animate-pulse,
+.animate-bounce {
+  animation: none !important;
+}
+
+.clinic-perf-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 120px;
 }

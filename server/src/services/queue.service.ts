@@ -44,72 +44,92 @@ export class QueueService {
     });
 
     const now = Date.now();
-    return Promise.all(
-      appointments.map(async (appt) => {
-        const [patient, doctor, visit] = await Promise.all([
-          Patient.findById(appt.patientId).select('id fullName phone gender age dateOfBirth fileNumber'),
-          User.findById(appt.doctorId).select('id name'),
-          Visit.findOne({ appointmentId: appt.id }).select('id status'),
-        ]);
+    const patientIds = Array.from(new Set(appointments.map((a) => String(a.patientId)).filter(Boolean)));
+    const doctorIds = Array.from(new Set(appointments.map((a) => String(a.doctorId)).filter(Boolean)));
+    const appointmentIds = appointments.map((a) => String(a.id));
 
-        // حساب وقت الانتظار بالاستقبال:
-        // نعتمد arrivedAt، فإن لم تكن مسجلة نعتمد وقت تسجيل الحجز بالاستقبال (createdAt)
-        const arrivalTime = appt.arrivedAt || appt.createdAt;
-        const waitingMinutes = arrivalTime
-          ? Math.max(0, Math.floor((now - new Date(arrivalTime).getTime()) / 60000))
-          : 0;
+    const [patientsList, doctorsList, visitsList] = appointments.length
+      ? await Promise.all([
+          Patient.find({ _id: { $in: patientIds } })
+            .select('id fullName phone gender age dateOfBirth fileNumber')
+            .lean(),
+          User.find({ _id: { $in: doctorIds } }).select('id name').lean(),
+          Visit.find({ appointmentId: { $in: appointmentIds } }).select('id appointmentId status').lean(),
+        ])
+      : [[], [], []];
 
-        const isPastAppointment = appt.clinicDate < today;
+    const patientMap = new Map<string, any>();
+    for (const p of patientsList as any[]) {
+      patientMap.set(String(p._id || p.id), p);
+    }
+    const doctorMap = new Map<string, any>();
+    for (const d of doctorsList as any[]) {
+      doctorMap.set(String(d._id || d.id), d);
+    }
+    const visitMap = new Map<string, any>();
+    for (const v of visitsList as any[]) {
+      visitMap.set(String(v.appointmentId), v);
+    }
 
-        const remaining = Boolean(appt.isExempt) ? 0 : Math.max(0, appt.remainingAmount || 0);
-        const isPaid = Boolean(appt.isExempt) || appt.paymentStatus === 'PAID' || (appt.totalAmount > 0 && remaining === 0);
-        const hasRem = !appt.isExempt && remaining > 0;
+    return appointments.map((appt) => {
+      const patient = patientMap.get(String(appt.patientId));
+      const doctor = doctorMap.get(String(appt.doctorId));
+      const visit = visitMap.get(String(appt.id));
 
-        // إذا كان الموعد عليه متبقي وتم إنهاء كشفه، يظهر في حالة PENDING_CHECKOUT لحين تحصيل الاستقبال
-        const effectiveStatus =
-          (appt.status === 'COMPLETED' && hasRem)
-            ? 'PENDING_CHECKOUT'
-            : appt.status;
+      const arrivalTime = appt.arrivedAt || appt.createdAt;
+      const waitingMinutes = arrivalTime
+        ? Math.max(0, Math.floor((now - new Date(arrivalTime).getTime()) / 60000))
+        : 0;
 
-        return {
-          id: appt.id,
-          queueNumber: appt.queueNumber,
-          queueOrder: appt.queueOrder,
-          clinicDate: appt.clinicDate,
-          isPastAppointment,
-          status: effectiveStatus,
-          source: appt.source,
-          type: appt.type,
-          startTime: appt.startTime,
-          scheduledAt: appt.scheduledAt,
-          arrivedAt: appt.arrivedAt,
-          waitingSince: arrivalTime ? new Date(arrivalTime).toISOString() : null,
-          postponedCount: appt.postponedCount || 0,
-          patientId: appt.patientId,
-          patientName: patient?.fullName || 'Unknown',
-          patientFileNumber: (patient as any)?.fileNumber || '',
-          fileNumber: (patient as any)?.fileNumber || '',
-          patientPhone: patient?.phone || '',
-          patientGender: patient?.gender,
-          patientAge: patient?.age,
-          doctorId: appt.doctorId,
-          doctorName: doctor?.name
-            ? doctor.name.startsWith('د.') || doctor.name.startsWith('Dr.')
-              ? doctor.name
-              : `د. ${doctor.name}`
-            : 'د. إسلام شكري',
-          visitId: visit?.id || null,
-          waitingMinutes,
-          totalAmount: appt.totalAmount || 0,
-          paidAmount: appt.paidAmount || 0,
-          remainingAmount: remaining,
-          paymentStatus: appt.paymentStatus || 'UNPAID',
-          isFullyPaid: isPaid,
-          hasRemaining: hasRem,
-          isExempt: Boolean(appt.isExempt),
-        };
-      }),
-    );
+      const isPastAppointment = appt.clinicDate < today;
+
+      const remaining = Boolean(appt.isExempt) ? 0 : Math.max(0, appt.remainingAmount || 0);
+      const isPaid = Boolean(appt.isExempt) || appt.paymentStatus === 'PAID' || (appt.totalAmount > 0 && remaining === 0);
+      const hasRem = !appt.isExempt && remaining > 0;
+
+      const effectiveStatus =
+        (appt.status === 'COMPLETED' && hasRem)
+          ? 'PENDING_CHECKOUT'
+          : appt.status;
+
+      return {
+        id: appt.id,
+        queueNumber: appt.queueNumber,
+        queueOrder: appt.queueOrder,
+        clinicDate: appt.clinicDate,
+        isPastAppointment,
+        status: effectiveStatus,
+        source: appt.source,
+        type: appt.type,
+        startTime: appt.startTime,
+        scheduledAt: appt.scheduledAt,
+        arrivedAt: appt.arrivedAt,
+        waitingSince: arrivalTime ? new Date(arrivalTime).toISOString() : null,
+        postponedCount: appt.postponedCount || 0,
+        patientId: appt.patientId,
+        patientName: patient?.fullName || 'Unknown',
+        patientFileNumber: patient?.fileNumber || '',
+        fileNumber: patient?.fileNumber || '',
+        patientPhone: patient?.phone || '',
+        patientGender: patient?.gender,
+        patientAge: patient?.age,
+        doctorId: appt.doctorId,
+        doctorName: doctor?.name
+          ? doctor.name.startsWith('د.') || doctor.name.startsWith('Dr.')
+            ? doctor.name
+            : `د. ${doctor.name}`
+          : 'د. إسلام شكري',
+        visitId: visit ? String(visit._id || visit.id) : null,
+        waitingMinutes,
+        totalAmount: appt.totalAmount || 0,
+        paidAmount: appt.paidAmount || 0,
+        remainingAmount: remaining,
+        paymentStatus: appt.paymentStatus || 'UNPAID',
+        isFullyPaid: isPaid,
+        hasRemaining: hasRem,
+        isExempt: Boolean(appt.isExempt),
+      };
+    });
   }
 
   static async getDoctorStatus(doctorId?: string) {

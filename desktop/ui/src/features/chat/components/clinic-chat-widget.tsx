@@ -376,12 +376,13 @@ export function ClinicChatWidget() {
       ingestIncomingMessage(newMsg);
     });
 
-    // Polling احتياطي فقط إذا انقطع الـ Socket
+    // Polling احتياطي فقط إذا انقطع الـ Socket والنافذة ظاهرة
     const pollInterval = setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
       if (!isConnectedRef.current) {
         fetchMessages();
       }
-    }, 8000);
+    }, 15_000);
 
     return () => {
       clearInterval(pollInterval);
