@@ -488,13 +488,21 @@ function buildMenu() {
             }
             try {
               isManualUpdateCheck = true;
+              isMenuUpdateCheck = true;
               const showMsg = (opts: Electron.MessageBoxOptions) =>
                 mainWindow && !mainWindow.isDestroyed()
                   ? dialog.showMessageBox(mainWindow, opts)
                   : dialog.showMessageBox(opts);
               const res = await autoUpdater.checkForUpdates();
-              if (!res || (!res.isUpdateAvailable && !res.downloadPromise)) {
+              const hasUpdate = Boolean(
+                res &&
+                  (res.isUpdateAvailable || res.downloadPromise) &&
+                  isVersionNewer(res.updateInfo?.version, app.getVersion())
+              );
+              if (!hasUpdate) {
                 isManualUpdateCheck = false;
+                isMenuUpdateCheck = false;
+                broadcastUpdateEvent('app:update-not-available', res?.updateInfo);
                 showMsg({
                   type: 'info',
                   title: 'أحدث إصدار',
@@ -504,11 +512,12 @@ function buildMenu() {
                 showMsg({
                   type: 'info',
                   title: 'جاري تحميل التحديث',
-                  message: `تم العثور على إصدار أحدث (v${res.updateInfo?.version || ''}) وجاري تحميله الآن تلقائياً في الخلفية...\n\nستظهر لك نافذة تأكيد فور اكتمال التحميل لإعادة تشغيل البرنامج وتطبيق التحديث.`,
+                  message: `تم العثور على إصدار أحدث (v${res?.updateInfo?.version || ''}) وجاري تحميله الآن تلقائياً في الخلفية...\n\nستظهر لك نافذة تأكيد فور اكتمال التحميل لإعادة تشغيل البرنامج وتطبيق التحديث.`,
                 });
               }
             } catch (err: any) {
               isManualUpdateCheck = false;
+              isMenuUpdateCheck = false;
               const showErr = (opts: Electron.MessageBoxOptions) =>
                 mainWindow && !mainWindow.isDestroyed()
                   ? dialog.showMessageBox(mainWindow, opts)
@@ -1077,6 +1086,35 @@ ipcMain.handle('sonar:set-auto-attach', async (_event, enabled: boolean) => {
 // ─── Auto-Update (GitHub Releases Silent Auto-Updater) ─────────────────────────
 
 let isManualUpdateCheck = false;
+let isMenuUpdateCheck = false;
+
+function isVersionNewer(remoteVer?: string | null, localVer?: string | null): boolean {
+  const parse = (v?: string | null) =>
+    String(v || '')
+      .trim()
+      .replace(/^v/i, '')
+      .split('-')[0]
+      .split('.')
+      .map((n) => parseInt(n, 10) || 0);
+  const a = parse(remoteVer);
+  const b = parse(localVer);
+  const len = Math.max(a.length, b.length, 3);
+  for (let i = 0; i < len; i++) {
+    const av = a[i] || 0;
+    const bv = b[i] || 0;
+    if (av > bv) return true;
+    if (av < bv) return false;
+  }
+  return false;
+}
+
+function broadcastUpdateEvent(channel: string, payload?: unknown) {
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed() && !win.webContents.isDestroyed()) {
+      win.webContents.send(channel, payload);
+    }
+  }
+}
 
 function setupAutoUpdater() {
   if (!app.isPackaged) {
@@ -1097,7 +1135,7 @@ function setupAutoUpdater() {
     }
 
     autoUpdater.autoDownload = true;
-    autoUpdater.autoInstallOnAppQuit = true;
+    autoUpdater.autoInstallOnAppQuit = false;
     autoUpdater.disableDifferentialDownload = true;
     autoUpdater.allowDowngrade = false;
 
@@ -1106,37 +1144,49 @@ function setupAutoUpdater() {
     });
 
     autoUpdater.on('update-available', (info) => {
-      appLog(`✨ [AUTO-UPDATE] Found new release version ${info.version}! Downloading silently in background...`);
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        mainWindow.webContents.send('app:update-available', info);
+      if (!isVersionNewer(info?.version, app.getVersion())) {
+        appLog(`✅ [AUTO-UPDATE] Remote v${info?.version} is not newer than current v${app.getVersion()}.`);
+        isManualUpdateCheck = false;
+        isMenuUpdateCheck = false;
+        broadcastUpdateEvent('app:update-not-available', info);
+        return;
       }
+      appLog(`✨ [AUTO-UPDATE] Found new release version ${info.version}! Downloading silently in background...`);
+      broadcastUpdateEvent('app:update-available', info);
     });
 
-    autoUpdater.on('update-not-available', () => {
+    autoUpdater.on('update-not-available', (info) => {
       appLog('✅ [AUTO-UPDATE] System is up to date.');
+      isManualUpdateCheck = false;
+      isMenuUpdateCheck = false;
+      broadcastUpdateEvent('app:update-not-available', info);
     });
 
     autoUpdater.on('error', (err) => {
-      appLog(`⚠️ [AUTO-UPDATE] Update error: ${err?.message || err}`);
-      if (isManualUpdateCheck) {
+      const rawErr = String(err?.message || err || '');
+      appLog(`⚠️ [AUTO-UPDATE] Update error: ${rawErr}`);
+      const isCertDateError = /ERR_CERT_DATE_INVALID/i.test(rawErr);
+      const friendlyHint = isCertDateError
+        ? 'تاريخ أو ساعة نظام ويندوز على هذا الجهاز غير مضبوطة!\nيرجى ضبط التاريخ والوقت الصحيحين في إعدادات ويندوز (Date & Time → Sync now / Set time automatically) ثم إعادة المحاولة.'
+        : 'يرجى التحقق من اتصال الإنترنت، أو التأكد من رفع ملف التحديث بصيغة صحيحة على GitHub.';
+      if (isMenuUpdateCheck) {
+        isMenuUpdateCheck = false;
         isManualUpdateCheck = false;
         dialog.showMessageBox({
           type: 'error',
           title: 'تعذر اكتمال تحميل التحديث',
-          message: `حدث خطأ أثناء تحميل ملف التحديث الجديد من الخادم:\n${err?.message || err}\n\nيرجى التحقق من اتصال الإنترنت، أو التأكد من رفع ملف التحديث بصيغة صحيحة على GitHub.`,
+          message: `حدث خطأ أثناء تحميل ملف التحديث الجديد من الخادم:\n${rawErr}\n\n${friendlyHint}`,
         });
+      } else {
+        isManualUpdateCheck = false;
       }
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        mainWindow.webContents.send('app:update-error', err?.message || err);
-      }
+      broadcastUpdateEvent('app:update-error', isCertDateError ? `${rawErr} — تاريخ/ساعة ويندوز غير مضبوطة` : rawErr);
     });
 
     autoUpdater.on('download-progress', (progressObj) => {
       const pct = Math.round(progressObj.percent);
       appLog(`📥 [AUTO-UPDATE] Downloading: ${pct}%`);
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        mainWindow.webContents.send('app:update-progress', pct);
-      }
+      broadcastUpdateEvent('app:update-progress', pct);
     });
 
     const alertedVersions = new Set<string>();
@@ -1144,10 +1194,18 @@ function setupAutoUpdater() {
     autoUpdater.on('update-downloaded', (info) => {
       const isManual = isManualUpdateCheck;
       isManualUpdateCheck = false;
-      appLog(`🎉 [AUTO-UPDATE] Update v${info.version} downloaded!`);
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        mainWindow.webContents.send('app:update-downloaded', info);
+      isMenuUpdateCheck = false;
+
+      if (!isVersionNewer(info?.version, app.getVersion())) {
+        appLog(`ℹ️ [AUTO-UPDATE] Ignoring downloaded v${info?.version} (current is already v${app.getVersion()}).`);
+        autoUpdater.autoInstallOnAppQuit = false;
+        broadcastUpdateEvent('app:update-not-available', info);
+        return;
       }
+
+      autoUpdater.autoInstallOnAppQuit = true;
+      appLog(`🎉 [AUTO-UPDATE] Update v${info.version} downloaded!`);
+      broadcastUpdateEvent('app:update-downloaded', info);
 
       // إذا تم إشعار المستخدم بهذا الإصدار مسبقاً في هذه الجلسة ولم يكن الفحص يدوياً، لا نعيد إزعاجه بالنافذة
       if (alertedVersions.has(info.version) && !isManual) {
@@ -1197,14 +1255,25 @@ ipcMain.handle('app:check-for-updates', async () => {
     return { status: 'dev', message: 'وضع التطوير المحلي - التحديث التلقائي يعمل في النسخة المثبتة Packaged فقط' };
   }
   try {
+    isManualUpdateCheck = true;
     const result = await autoUpdater.checkForUpdates();
+    const isUpdateAvailable = Boolean(
+      result &&
+        (result.isUpdateAvailable || result.downloadPromise) &&
+        isVersionNewer(result.updateInfo?.version, app.getVersion())
+    );
+    if (!isUpdateAvailable) {
+      isManualUpdateCheck = false;
+      broadcastUpdateEvent('app:update-not-available', result?.updateInfo);
+    }
     return {
       status: 'success',
-      isUpdateAvailable: Boolean(result?.isUpdateAvailable),
+      isUpdateAvailable,
       updateInfo: result?.updateInfo,
     };
   } catch (err: any) {
-    return { status: 'error', message: err?.message };
+    isManualUpdateCheck = false;
+    return { status: 'error', message: err?.message || String(err) };
   }
 });
 

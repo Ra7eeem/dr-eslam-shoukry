@@ -17,6 +17,7 @@ import doctorScheduleRoutes from './doctor-schedule.routes';
 import attachmentsRoutes from './attachments.routes';
 import backupRoutes from './backup.routes';
 import chatRoutes from './chat.routes';
+import clinicalTermsRoutes from './clinical-terms.routes';
 
 const apiRouter = Router();
 
@@ -29,6 +30,7 @@ apiRouter.use('/appointments', appointmentsRoutes);
 apiRouter.use('/doctor-schedule', doctorScheduleRoutes);
 apiRouter.use('/visits', visitsRoutes);
 apiRouter.use('/drugs', drugsRoutes);
+apiRouter.use('/clinical-terms', clinicalTermsRoutes);
 apiRouter.use('/closing', closingRoutes);
 apiRouter.use('/reports', reportsRoutes);
 apiRouter.use('/settings', settingsRoutes);

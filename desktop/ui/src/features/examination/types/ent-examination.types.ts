@@ -138,11 +138,21 @@ export interface UrologyBladderExam {
 }
 
 export interface UrologyKubExam {
+  summary?: string;
   rt: UrologyKubSide;
   lt: UrologyKubSide;
   bladder: UrologyBladderExam;
   drawing?: string;
   drawingHistory?: DrawingSnapshot[];
+}
+
+export type CustomExamSectionKey = 'kub' | 'prostate' | 'scrotum';
+
+export interface CustomExamFieldDef {
+  id: string;
+  section: CustomExamSectionKey;
+  label: string;
+  fieldType: 'input' | 'textarea';
 }
 
 export interface UrologyProstateGenitaliaExam {
@@ -294,6 +304,10 @@ export interface EntExaminationData {
   activeEntryDate?: string;
   activeEntryMode?: 'current_visit' | 'added_now';
   datedEntries?: DatedClinicalEntry[];
+
+  // 12. Custom per-visit & permanent section fields
+  visitCustomFields?: CustomExamFieldDef[];
+  customFieldValues?: Record<string, string>;
 }
 
 export interface PreviousVisitSummary {
@@ -318,6 +332,8 @@ export interface PreviousVisitSummary {
   prescriptionItems?: PrescriptionMedicine[];
   datedEntries?: DatedClinicalEntry[];
   additionalVisits?: AdditionalVisit[];
+  visitCustomFields?: CustomExamFieldDef[];
+  customFieldValues?: Record<string, string>;
 }
 
 export type UrologyExaminationData = EntExaminationData;

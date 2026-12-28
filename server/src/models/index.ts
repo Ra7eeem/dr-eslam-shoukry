@@ -14,3 +14,4 @@ export * from './audit-log.model';
 export * from './setting.model';
 export * from './doctor-schedule.model';
 export * from './chat-message.model';
+export * from './clinical-term.model';

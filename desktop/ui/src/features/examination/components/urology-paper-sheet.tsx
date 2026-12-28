@@ -9,7 +9,6 @@ import {
   CheckCircle2,
   Calculator,
   ChevronDown,
-  HeartPulse,
   Stethoscope,
   Waves,
   FlaskConical,
@@ -27,20 +26,21 @@ import { getClinicTodayDate } from '@/shared/utils/clinic-date';
 import { appConfirm } from '@/shared/components/confirm-dialog-provider';
 import {
   AdditionalVisit,
+  CustomExamFieldDef,
+  CustomExamSectionKey,
   DatedClinicalEntry,
   EntExaminationData,
   PreviousVisitSummary,
   SonarMediaAttachment,
   UrologyExam,
   UrologyUltrasoundExam,
-  UrologyVitalSigns,
 } from '../types/ent-examination.types';
+import { IpssCalculatorModal } from './urology-examination-diagrams';
 import {
-  KubAnatomyDiagram,
-  ProstateBladderDiagram,
-  ScrotumAnatomyDiagram,
-  IpssCalculatorModal,
-} from './urology-examination-diagrams';
+  ClinicalAutocompleteTextarea,
+  CustomSectionFieldsBlock,
+  useClinicalDictionary,
+} from './clinical-autocomplete';
 import { SonarLiveHub } from './sonar-live-hub';
 import { SonarWatchFile, SonarWatchState } from '../hooks/use-sonar-watcher';
 
@@ -81,6 +81,7 @@ const EMPTY_UROLOGY_EXAM: UrologyExam = {
   vitalSigns: { bp: '', temp: '', pulse: '', catheterInSitu: 'None' },
   ipss: { totalScore: '', severity: '', qol: '', scores: [0, 0, 0, 0, 0, 0, 0] },
   kub: {
+    summary: '',
     rt: { loinTenderness: '', bimanualPalpation: '', scarSwellingPcn: '', others: '' },
     lt: { loinTenderness: '', bimanualPalpation: '', scarSwellingPcn: '', others: '' },
     bladder: { suprapubicTenderness: '', palpableBladder: '', catheterScar: '', pelvicFindings: '' },
@@ -124,6 +125,7 @@ function mergeUrology(u?: UrologyExam): UrologyExam {
     vitalSigns: { ...EMPTY_UROLOGY_EXAM.vitalSigns, ...(u?.vitalSigns || {}) },
     ipss: { ...EMPTY_UROLOGY_EXAM.ipss, ...(u?.ipss || {}) },
     kub: {
+      summary: u?.kub?.summary ?? '',
       rt: { ...EMPTY_UROLOGY_EXAM.kub.rt, ...(u?.kub?.rt || {}) },
       lt: { ...EMPTY_UROLOGY_EXAM.kub.lt, ...(u?.kub?.lt || {}) },
       bladder: { ...EMPTY_UROLOGY_EXAM.kub.bladder, ...(u?.kub?.bladder || {}) },
@@ -149,16 +151,6 @@ function mergeUrology(u?: UrologyExam): UrologyExam {
   };
 }
 
-function hasNonEmptyUrologyVitals(v?: UrologyVitalSigns): boolean {
-  if (!v) return false;
-  return Boolean(
-    String(v.bp || '').trim() ||
-      String(v.temp || '').trim() ||
-      String(v.pulse || '').trim() ||
-      (String(v.catheterInSitu || '').trim() && String(v.catheterInSitu || '').trim() !== 'None')
-  );
-}
-
 function hasNonEmptyUrologyUs(us?: UrologyUltrasoundExam): boolean {
   if (!us) return false;
   return Object.entries(us).some(
@@ -172,15 +164,25 @@ function formatShortDate(rawDate?: string): string {
   return m ? `${m[3]}/${m[2]}/${m[1]}` : s;
 }
 
-function summarizeKub(u?: UrologyExam): string {
+function summarizeLegacyKub(u?: UrologyExam): string {
   if (!u?.kub) return '';
   const parts: string[] = [];
   if (u.kub.rt?.loinTenderness) parts.push(`Rt CVA: ${u.kub.rt.loinTenderness}`);
   if (u.kub.rt?.bimanualPalpation) parts.push(`Rt Palp: ${u.kub.rt.bimanualPalpation}`);
+  if (u.kub.rt?.scarSwellingPcn) parts.push(`Rt Scar/PCN: ${u.kub.rt.scarSwellingPcn}`);
   if (u.kub.lt?.loinTenderness) parts.push(`Lt CVA: ${u.kub.lt.loinTenderness}`);
   if (u.kub.lt?.bimanualPalpation) parts.push(`Lt Palp: ${u.kub.lt.bimanualPalpation}`);
+  if (u.kub.lt?.scarSwellingPcn) parts.push(`Lt Scar/PCN: ${u.kub.lt.scarSwellingPcn}`);
+  if (u.kub.bladder?.suprapubicTenderness) parts.push(`Suprapubic: ${u.kub.bladder.suprapubicTenderness}`);
   if (u.kub.bladder?.palpableBladder) parts.push(`Bladder: ${u.kub.bladder.palpableBladder}`);
+  if (u.kub.bladder?.catheterScar) parts.push(`SPC/Scar: ${u.kub.bladder.catheterScar}`);
+  if (u.kub.bladder?.pelvicFindings) parts.push(`Pelvic: ${u.kub.bladder.pelvicFindings}`);
   return parts.join(' · ');
+}
+
+function summarizeKub(u?: UrologyExam): string {
+  if (u?.kub?.summary?.trim()) return u.kub.summary.trim();
+  return summarizeLegacyKub(u);
 }
 
 function summarizeProstate(u?: UrologyExam): string {
@@ -188,6 +190,7 @@ function summarizeProstate(u?: UrologyExam): string {
   const p = u.prostateGenitalia;
   const parts: string[] = [];
   if (p.prostateSize) parts.push(`Size: ${p.prostateSize}`);
+  if (p.medianSulcus) parts.push(`Median Sulcus: ${p.medianSulcus}`);
   if (p.consistency) parts.push(p.consistency);
   if (p.tenderness) parts.push(`Tend: ${p.tenderness}`);
   if (p.urethralMeatus) parts.push(`Meatus: ${p.urethralMeatus}`);
@@ -197,14 +200,14 @@ function summarizeProstate(u?: UrologyExam): string {
 function summarizeScrotum(u?: UrologyExam): string {
   if (!u?.scrotum) return '';
   const parts: string[] = [];
-  if (u.scrotum.rt?.testis) parts.push(`Rt Testis: ${u.scrotum.rt.testis}`);
   if (u.scrotum.rt?.varicocele && u.scrotum.rt.varicocele !== 'None') {
-    parts.push(`Rt Varicocele: ${u.scrotum.rt.varicocele}`);
+    parts.push(`Rt Cord/Varicocele: ${u.scrotum.rt.varicocele}`);
   }
-  if (u.scrotum.lt?.testis) parts.push(`Lt Testis: ${u.scrotum.lt.testis}`);
   if (u.scrotum.lt?.varicocele && u.scrotum.lt.varicocele !== 'None') {
-    parts.push(`Lt Varicocele: ${u.scrotum.lt.varicocele}`);
+    parts.push(`Lt Cord/Varicocele: ${u.scrotum.lt.varicocele}`);
   }
+  if (u.scrotum.rt?.testis) parts.push(`Rt Testis: ${u.scrotum.rt.testis}`);
+  if (u.scrotum.lt?.testis) parts.push(`Lt Testis: ${u.scrotum.lt.testis}`);
   return parts.join(' · ');
 }
 
@@ -371,35 +374,6 @@ function QuickChips({
   );
 }
 
-const UROLOGY_COMPLAINT_CHIPS = [
-  'Rt Renal Colic',
-  'Lt Renal Colic',
-  'Dysuria / Burning',
-  'Frequency & Urgency',
-  'Nocturia',
-  'Weak Stream (LUTS)',
-  'Hematuria',
-  'Urethral Discharge',
-  'Scrotal Pain / Swelling',
-  'ED / Premature Ejaculation',
-  'Male Infertility',
-  'Urinary Incontinence',
-  'Nocturnal Enuresis',
-  'Acute Urinary Retention',
-] as const;
-
-const HPI_MODIFIER_CHIPS = [
-  'Acute onset',
-  'Gradual / Chronic',
-  'Fever & Chills',
-  'Nausea / Vomiting',
-  'Passing gravel / stones',
-  'With blood clots',
-  'Post-void dribbling',
-  'Foley catheter in situ',
-  'DJ stent in situ',
-] as const;
-
 const PAST_MEDICAL_CHIPS = [
   'DM',
   'HTN',
@@ -421,21 +395,6 @@ const PAST_URO_OPS_CHIPS = [
   'Cystoscopy',
   'Hydrocelectomy',
   'Nephrectomy',
-] as const;
-
-const INVESTIGATION_CHIPS = [
-  'Urine Analysis',
-  'Urine C&S',
-  'KUB Ultrasound',
-  'CT KUB (CTUT) Non-Contrast',
-  'S. Creatinine & Urea',
-  'Total & Free PSA',
-  'S. Uric Acid',
-  'Semen Analysis',
-  'Uroflowmetry',
-  'CBC & Coagulation',
-  'FSH, LH, Testosterone, Prolactin',
-  'CT Urography',
 ] as const;
 
 const DIAGNOSIS_CHIPS = [
@@ -479,15 +438,6 @@ const VISIT_PROGRESS_CHIPS = [
   'إزالة القسطرة / الدعامة',
 ] as const;
 
-interface DatedVitalsRow {
-  id: string;
-  date: string;
-  time?: string;
-  badgeText: string;
-  vitals: UrologyVitalSigns;
-  isDeletable: boolean;
-}
-
 interface DatedUsRow {
   id: string;
   date: string;
@@ -506,10 +456,10 @@ interface UnifiedHistoryCard {
   badgeClass: string;
   complaint?: string;
   historyOfPresentIllness?: string;
-  vitals?: UrologyVitalSigns;
   kubSummary?: string;
   prostateSummary?: string;
   scrotumSummary?: string;
+  customFieldsSummary?: string;
   ultrasound?: UrologyUltrasoundExam;
   investigationsSummary?: string;
   sonarMedia?: SonarMediaAttachment[];
@@ -562,8 +512,84 @@ export function UrologyPaperSheet({
   } | null>(null);
   const [useGeneralSonarSummary, setUseGeneralSonarSummary] = useState(false);
 
-  const bpInputRef = useRef<HTMLInputElement | null>(null);
   const rtKidneyUsInputRef = useRef<HTMLInputElement | null>(null);
+
+  const {
+    termsByCategory,
+    permanentCustomFields,
+    recordTerms,
+    deleteTerm,
+    addPermanentCustomField,
+    deletePermanentCustomField,
+  } = useClinicalDictionary(currentVisitId || currentAppointmentId, isPrintOnly);
+
+  const complaintSuggestions = termsByCategory.complaint;
+  const hpiSuggestions = termsByCategory.hpi;
+  const investigationSuggestions = termsByCategory.investigation;
+
+  const complaintTopChips = useMemo(
+    () => complaintSuggestions.slice(0, 14).map((t) => t.text),
+    [complaintSuggestions]
+  );
+  const hpiTopChips = useMemo(
+    () => hpiSuggestions.slice(0, 12).map((t) => t.text),
+    [hpiSuggestions]
+  );
+  const investigationTopChips = useMemo(
+    () => investigationSuggestions.slice(0, 14).map((t) => t.text),
+    [investigationSuggestions]
+  );
+
+  const visitCustomFields: CustomExamFieldDef[] = useMemo(
+    () => (Array.isArray(examData.visitCustomFields) ? examData.visitCustomFields : []),
+    [examData.visitCustomFields]
+  );
+  const customFieldValues: Record<string, string> = useMemo(
+    () =>
+      examData.customFieldValues && typeof examData.customFieldValues === 'object'
+        ? examData.customFieldValues
+        : {},
+    [examData.customFieldValues]
+  );
+
+  const handleCustomFieldValueChange = (fieldId: string, val: string) => {
+    onChange((prev) => ({
+      ...prev,
+      customFieldValues: {
+        ...(prev.customFieldValues || {}),
+        [fieldId]: val,
+      },
+    }));
+  };
+
+  const handleAddVisitCustomField = (input: {
+    section: CustomExamSectionKey;
+    label: string;
+    fieldType: 'input' | 'textarea';
+  }) => {
+    const newField: CustomExamFieldDef = {
+      id: `vcf_${input.section}_${Date.now()}`,
+      section: input.section,
+      label: input.label,
+      fieldType: input.fieldType,
+    };
+    onChange((prev) => ({
+      ...prev,
+      visitCustomFields: [...(prev.visitCustomFields || []), newField],
+    }));
+  };
+
+  const handleDeleteVisitCustomField = (fieldId: string) => {
+    onChange((prev) => {
+      const nextVals = { ...(prev.customFieldValues || {}) };
+      delete nextVals[fieldId];
+      return {
+        ...prev,
+        visitCustomFields: (prev.visitCustomFields || []).filter((f) => f.id !== fieldId),
+        customFieldValues: nextVals,
+      };
+    });
+  };
 
   const u = useMemo(() => mergeUrology(examData.urology), [examData.urology]);
   const sonarMedia: SonarMediaAttachment[] = examData.sonarMedia || [];
@@ -648,52 +674,6 @@ export function UrologyPaperSheet({
     }
   };
 
-  // سجل العلامات الحيوية السابقة بالتاريخ
-  const vitalsHistoryRows: DatedVitalsRow[] = useMemo(() => {
-    const rows: DatedVitalsRow[] = [];
-    for (const entry of datedEntries) {
-      if (!hasNonEmptyUrologyVitals(entry.vitalSigns)) continue;
-      rows.push({
-        id: entry.id,
-        date: entry.recordedDate || getClinicTodayDate(),
-        time: entry.recordedTime,
-        badgeText: 'قراءة مسجلة',
-        vitals: entry.vitalSigns!,
-        isDeletable: true,
-      });
-    }
-    for (const pv of previousVisits) {
-      const pvVitals = pv.urology?.vitalSigns;
-      if (hasNonEmptyUrologyVitals(pvVitals)) {
-        rows.push({
-          id: `pv_v_${pv.id}`,
-          date: pv.activeEntryDate || pv.clinicDate || '',
-          badgeText: `زيارة #${pv.visitNumber}`,
-          vitals: pvVitals!,
-          isDeletable: false,
-        });
-      }
-      if (Array.isArray(pv.datedEntries)) {
-        for (const sub of pv.datedEntries) {
-          if (!hasNonEmptyUrologyVitals(sub.vitalSigns)) continue;
-          rows.push({
-            id: `pv_subv_${pv.id}_${sub.id}`,
-            date: sub.recordedDate || pv.clinicDate || '',
-            time: sub.recordedTime,
-            badgeText: `زيارة #${pv.visitNumber} · قراءة`,
-            vitals: sub.vitalSigns!,
-            isDeletable: false,
-          });
-        }
-      }
-    }
-    return rows.sort(
-      (a, b) =>
-        (b.date || '').localeCompare(a.date || '') ||
-        (b.time || '').localeCompare(a.time || '')
-    );
-  }, [datedEntries, previousVisits]);
-
   // سجل قياسات السونار واليوروفلو السابقة بالتاريخ
   const ultrasoundHistoryRows: DatedUsRow[] = useMemo(() => {
     const rows: DatedUsRow[] = [];
@@ -743,11 +723,28 @@ export function UrologyPaperSheet({
     );
   }, [datedEntries, previousVisits]);
 
-  const latestPriorVitals = vitalsHistoryRows[0]?.vitals;
   const latestPriorUs = ultrasoundHistoryRows[0]?.us;
 
   // السجل الكامل الملموم لكل الزيارات والإضافات المؤرخة
   const unifiedHistoryCards: UnifiedHistoryCard[] = useMemo(() => {
+    const formatCustomValuesSummary = (
+      vals?: Record<string, string>,
+      localDefs?: CustomExamFieldDef[]
+    ) => {
+      if (!vals || typeof vals !== 'object') return '';
+      const defMap = new Map<string, string>();
+      for (const f of permanentCustomFields) defMap.set(f.id, f.label);
+      for (const f of localDefs || []) defMap.set(f.id, f.label);
+      const parts: string[] = [];
+      for (const [k, v] of Object.entries(vals)) {
+        const cleanVal = String(v || '').trim();
+        if (!cleanVal) continue;
+        const lbl = defMap.get(k);
+        parts.push(lbl ? `${lbl}: ${cleanVal}` : cleanVal);
+      }
+      return parts.join(' · ');
+    };
+
     const cards: UnifiedHistoryCard[] = [];
 
     for (const entry of datedEntries) {
@@ -763,7 +760,6 @@ export function UrologyPaperSheet({
             entry.operationNeeded?.trim() ||
             entry.operativeData?.trim() ||
             (Array.isArray(entry.sonarMedia) && entry.sonarMedia.length > 0) ||
-            hasNonEmptyUrologyVitals(entry.vitalSigns) ||
             hasNonEmptyUrologyUs(entry.ultrasound)
         );
       if (!hasClinical) continue;
@@ -774,13 +770,10 @@ export function UrologyPaperSheet({
         badgeText:
           entry.kind === 'full_visit_snapshot'
             ? 'تفاصيل مسجلة بالتاريخ'
-            : entry.kind === 'vitals_only'
-            ? 'قياسات حيوية بالتاريخ'
             : 'سونار بالتاريخ',
         badgeClass: 'bg-indigo-50 text-indigo-900 border-indigo-200',
         complaint: entry.complaint,
         historyOfPresentIllness: entry.historyOfPresentIllness,
-        vitals: entry.vitalSigns,
         kubSummary: entry.kubSummary,
         prostateSummary: entry.prostateSummary,
         scrotumSummary: entry.scrotumSummary,
@@ -803,10 +796,10 @@ export function UrologyPaperSheet({
         badgeClass: 'bg-[#E3F5EE] text-[#074C3A] border-[#B7E1D2]',
         complaint: pv.complaint,
         historyOfPresentIllness: pv.historyOfPresentIllness,
-        vitals: pvU?.vitalSigns,
         kubSummary: summarizeKub(pvU),
         prostateSummary: summarizeProstate(pvU),
         scrotumSummary: summarizeScrotum(pvU),
+        customFieldsSummary: formatCustomValuesSummary(pv.customFieldValues, pv.visitCustomFields),
         ultrasound: pvU?.ultrasound,
         investigationsSummary: summarizeInvestigations(pv.investigations || undefined),
         sonarMedia: pv.sonarMedia,
@@ -840,7 +833,6 @@ export function UrologyPaperSheet({
             badgeClass: 'bg-slate-100 text-slate-800 border-slate-300',
             complaint: sub.complaint,
             historyOfPresentIllness: sub.historyOfPresentIllness,
-            vitals: sub.vitalSigns,
             kubSummary: sub.kubSummary,
             prostateSummary: sub.prostateSummary,
             scrotumSummary: sub.scrotumSummary,
@@ -861,7 +853,7 @@ export function UrologyPaperSheet({
         (b.date || '').localeCompare(a.date || '') ||
         (b.time || '').localeCompare(a.time || '')
     );
-  }, [datedEntries, previousVisits]);
+  }, [datedEntries, previousVisits, permanentCustomFields]);
 
   // تجميع أسماء الأدوية فقط مرتبة بتاريخ كتابة الروشتة (التاريخ + اسم الدواء فقط)
   const treatmentDrugsByDate = useMemo(() => {
@@ -925,54 +917,6 @@ export function UrologyPaperSheet({
       activeEntryDate: nextDate,
       date: nextDate,
     }));
-  };
-
-  const handleAddNewVitalsEntry = () => {
-    const today = getClinicTodayDate();
-    const prevDate = activeEntryDate || today;
-    const nowTime = new Date().toLocaleTimeString('en-GB', {
-      hour: '2-digit',
-      minute: '2-digit',
-    });
-    const hadVitals = hasNonEmptyUrologyVitals(u.vitalSigns);
-
-    onChange((prev) => {
-      const baseU = mergeUrology(prev.urology);
-      const existingEntries = Array.isArray(prev.datedEntries) ? prev.datedEntries : [];
-      const nextEntries = hadVitals
-        ? [
-            {
-              id: `entry_v_${Date.now()}`,
-              recordedDate: prevDate,
-              recordedTime: nowTime,
-              kind: 'vitals_only' as const,
-              vitalSigns: { ...baseU.vitalSigns },
-            },
-            ...existingEntries,
-          ]
-        : existingEntries;
-
-      return {
-        ...prev,
-        activeEntryDate: today,
-        activeEntryMode: 'added_now',
-        datedEntries: nextEntries,
-        urology: {
-          ...baseU,
-          vitalSigns: hadVitals
-            ? { bp: '', temp: '', pulse: '', catheterInSitu: 'None' }
-            : baseU.vitalSigns,
-        },
-      };
-    });
-
-    if (hadVitals) {
-      toast.success(`تم حفظ العلامات الحيوية السابقة بتاريخ ${prevDate} — أدخل القراءة الآن ✓`);
-    } else {
-      toast.info(`جاهز لإدخال العلامات الحيوية الجديدة (البيانات الآن · ${today})`);
-    }
-    onRequestQuickSave?.();
-    setTimeout(() => bpInputRef.current?.focus(), 80);
   };
 
   const handleAddNewUltrasoundEntry = () => {
@@ -1064,7 +1008,6 @@ export function UrologyPaperSheet({
         prostateStr ||
         scrotumStr ||
         invStr ||
-        hasNonEmptyUrologyVitals(u.vitalSigns) ||
         hasNonEmptyUrologyUs(u.ultrasound) ||
         sonarMedia.length > 0
     );
@@ -1079,7 +1022,6 @@ export function UrologyPaperSheet({
               recordedDate: prevDate,
               recordedTime: nowTime,
               kind: 'full_visit_snapshot' as const,
-              vitalSigns: { ...prevU.vitalSigns },
               ultrasound: { ...prevU.ultrasound },
               complaint: prev.complaint || '',
               historyOfPresentIllness: prev.historyOfPresentIllness || '',
@@ -1220,10 +1162,7 @@ export function UrologyPaperSheet({
         (e.altKey && key === letter) ||
         (!isInputFocused && !e.ctrlKey && !e.altKey && !e.metaKey && key === letter);
 
-      if (match('V')) {
-        e.preventDefault();
-        triggerJump('section-vitals', 'input, textarea');
-      } else if (match('C')) {
+      if (match('C')) {
         e.preventDefault();
         triggerJump('section-complaint', 'textarea');
       } else if (match('H')) {
@@ -1263,22 +1202,9 @@ export function UrologyPaperSheet({
       ...prev,
       kub: {
         ...prev.kub,
-        rt: {
-          loinTenderness: prev.kub.rt.loinTenderness || '-ve CVA tenderness',
-          bimanualPalpation: prev.kub.rt.bimanualPalpation || 'Not palpable',
-          scarSwellingPcn: prev.kub.rt.scarSwellingPcn || 'No scar / swelling',
-        },
-        lt: {
-          loinTenderness: prev.kub.lt.loinTenderness || '-ve CVA tenderness',
-          bimanualPalpation: prev.kub.lt.bimanualPalpation || 'Not palpable',
-          scarSwellingPcn: prev.kub.lt.scarSwellingPcn || 'No scar / swelling',
-        },
-        bladder: {
-          suprapubicTenderness: prev.kub.bladder.suprapubicTenderness || '-ve',
-          palpableBladder: prev.kub.bladder.palpableBladder || 'Not palpable / Empty',
-          catheterScar: prev.kub.bladder.catheterScar || 'None',
-          pelvicFindings: prev.kub.bladder.pelvicFindings || '',
-        },
+        summary:
+          prev.kub.summary?.trim() ||
+          'Normal KUB examination (-ve bilateral CVA tenderness, bladder not palpable)',
       },
     }));
     toast.success('تم تعبئة الفحص الطبيعي للكلى والمثانة ✓');
@@ -1290,16 +1216,10 @@ export function UrologyPaperSheet({
       prostateGenitalia: {
         ...prev.prostateGenitalia,
         prostateSize: prev.prostateGenitalia.prostateSize || 'Normal',
-        consistency: prev.prostateGenitalia.consistency || 'Firm-Elastic',
         medianSulcus: prev.prostateGenitalia.medianSulcus || 'Preserved',
-        tenderness: prev.prostateGenitalia.tenderness || 'Non-tender',
-        rectalMucosa: prev.prostateGenitalia.rectalMucosa || 'Mobile / Normal tone',
-        urethralMeatus: prev.prostateGenitalia.urethralMeatus || 'Normal / No discharge',
-        penisShaft: prev.prostateGenitalia.penisShaft || 'Normal / No plaques',
-        hernialOrifices: prev.prostateGenitalia.hernialOrifices || 'Intact',
       },
     }));
-    toast.success('تم تعبئة الفحص الطبيعي للبروستاتا ومجرى البول ✓');
+    toast.success('تم تعبئة الفحص الطبيعي للبروستاتا ✓');
   };
 
   const fillNormalScrotum = () => {
@@ -1308,72 +1228,41 @@ export function UrologyPaperSheet({
       scrotum: {
         ...prev.scrotum,
         rt: {
-          testis: prev.scrotum.rt.testis || 'Normal size & consistency',
-          epididymis: prev.scrotum.rt.epididymis || 'Normal, non-tender',
+          ...prev.scrotum.rt,
           varicocele: prev.scrotum.rt.varicocele || 'None',
-          hydroceleMass: prev.scrotum.rt.hydroceleMass || '-ve',
         },
         lt: {
-          testis: prev.scrotum.lt.testis || 'Normal size & consistency',
-          epididymis: prev.scrotum.lt.epididymis || 'Normal, non-tender',
+          ...prev.scrotum.lt,
           varicocele: prev.scrotum.lt.varicocele || 'None',
-          hydroceleMass: prev.scrotum.lt.hydroceleMass || '-ve',
         },
       },
     }));
-    toast.success('تم تعبئة الفحص الطبيعي للخصيتين ✓');
+    toast.success('تم تعبئة الفحص الطبيعي للحبل المنوي ✓');
   };
 
   const fillNormalAll = () => {
     updateUrology((prev) => ({
       ...prev,
-      vitalSigns: {
-        ...prev.vitalSigns,
-        catheterInSitu: prev.vitalSigns?.catheterInSitu || 'None',
-      },
       kub: {
         ...prev.kub,
-        rt: {
-          loinTenderness: prev.kub.rt.loinTenderness || '-ve CVA tenderness',
-          bimanualPalpation: prev.kub.rt.bimanualPalpation || 'Not palpable',
-          scarSwellingPcn: prev.kub.rt.scarSwellingPcn || 'No scar / swelling',
-        },
-        lt: {
-          loinTenderness: prev.kub.lt.loinTenderness || '-ve CVA tenderness',
-          bimanualPalpation: prev.kub.lt.bimanualPalpation || 'Not palpable',
-          scarSwellingPcn: prev.kub.lt.scarSwellingPcn || 'No scar / swelling',
-        },
-        bladder: {
-          suprapubicTenderness: prev.kub.bladder.suprapubicTenderness || '-ve',
-          palpableBladder: prev.kub.bladder.palpableBladder || 'Not palpable / Empty',
-          catheterScar: prev.kub.bladder.catheterScar || 'None',
-          pelvicFindings: prev.kub.bladder.pelvicFindings || '',
-        },
+        summary:
+          prev.kub.summary?.trim() ||
+          'Normal KUB examination (-ve bilateral CVA tenderness, bladder not palpable)',
       },
       prostateGenitalia: {
         ...prev.prostateGenitalia,
         prostateSize: prev.prostateGenitalia.prostateSize || 'Normal',
-        consistency: prev.prostateGenitalia.consistency || 'Firm-Elastic',
         medianSulcus: prev.prostateGenitalia.medianSulcus || 'Preserved',
-        tenderness: prev.prostateGenitalia.tenderness || 'Non-tender',
-        rectalMucosa: prev.prostateGenitalia.rectalMucosa || 'Mobile / Normal tone',
-        urethralMeatus: prev.prostateGenitalia.urethralMeatus || 'Normal / No discharge',
-        penisShaft: prev.prostateGenitalia.penisShaft || 'Normal / No plaques',
-        hernialOrifices: prev.prostateGenitalia.hernialOrifices || 'Intact',
       },
       scrotum: {
         ...prev.scrotum,
         rt: {
-          testis: prev.scrotum.rt.testis || 'Normal size & consistency',
-          epididymis: prev.scrotum.rt.epididymis || 'Normal, non-tender',
+          ...prev.scrotum.rt,
           varicocele: prev.scrotum.rt.varicocele || 'None',
-          hydroceleMass: prev.scrotum.rt.hydroceleMass || '-ve',
         },
         lt: {
-          testis: prev.scrotum.lt.testis || 'Normal size & consistency',
-          epididymis: prev.scrotum.lt.epididymis || 'Normal, non-tender',
+          ...prev.scrotum.lt,
           varicocele: prev.scrotum.lt.varicocele || 'None',
-          hydroceleMass: prev.scrotum.lt.hydroceleMass || '-ve',
         },
       },
     }));
@@ -1611,6 +1500,34 @@ export function UrologyPaperSheet({
     }));
   };
 
+  const latestTermsSnapshotRef = useRef<{
+    complaint?: string;
+    hpi?: string;
+    invNames: string[];
+  }>({ complaint: '', hpi: '', invNames: [] });
+  latestTermsSnapshotRef.current = {
+    complaint: examData.complaint || '',
+    hpi: examData.historyOfPresentIllness || '',
+    invNames: [
+      ...(examData.investigations?.presentList || []).map((x) => x?.name || ''),
+      ...(examData.investigations?.needList || []).map((x) => x?.name || ''),
+      examData.investigations?.present || '',
+      examData.investigations?.need || '',
+    ].filter(Boolean),
+  };
+
+  useEffect(() => {
+    if (isPrintOnly) return;
+    const onFlush = () => {
+      const snap = latestTermsSnapshotRef.current;
+      if (snap.complaint) void recordTerms('complaint', snap.complaint);
+      if (snap.hpi) void recordTerms('hpi', snap.hpi);
+      if (snap.invNames.length > 0) void recordTerms('investigation', snap.invNames);
+    };
+    window.addEventListener('clinic:flush-clinical-terms', onFlush);
+    return () => window.removeEventListener('clinic:flush-clinical-terms', onFlush);
+  }, [isPrintOnly, recordTerms]);
+
   const displayedHistoryCards = showAllOlderCards
     ? unifiedHistoryCards
     : unifiedHistoryCards.slice(0, 10);
@@ -1672,7 +1589,7 @@ export function UrologyPaperSheet({
                   <span>
                     {isAddedNowMode
                       ? 'البيانات الآن'
-                      : `الزيارة الحالية${currentVisitNum > 1 ? ` (#${currentVisitNum})` : ''} · البيانات الحالية`}
+                      : `الزيارة الحالية${currentVisitNum > 1 ? ` (#${currentVisitNum})` : ''}`}
                   </span>
                 </span>
 
@@ -1836,183 +1753,6 @@ export function UrologyPaperSheet({
             </div>
           </section>
 
-          {/* 1. العلامات الحيوية والقسطرة (Rose) */}
-          <section
-            id="section-vitals"
-            dir="rtl"
-            className="bg-white rounded-2xl border border-rose-200/80 border-s-4 border-s-rose-500 shadow-2xs p-3 space-y-2 scroll-mt-24 font-sans print:rounded-none print:border print:border-black print:p-2"
-          >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-900">
-                <HeartPulse className="w-3.5 h-3.5 text-rose-600 print:hidden" />
-                <h2 className="text-xs font-black">
-                  Vital Signs & Catheter ({isAddedNowMode ? 'البيانات الآن' : 'البيانات الحالية'})
-                </h2>
-              </span>
-
-              {!isPrintOnly && (
-                <button
-                  type="button"
-                  onClick={handleAddNewVitalsEntry}
-                  className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-900 border border-rose-200 text-[11px] font-black cursor-pointer print:hidden"
-                  title="حفظ العلامات الحيوية الحالية بالتاريخ في السطر أدناه وإدخال قراءة جديدة الآن"
-                >
-                  <Plus className="w-3 h-3 stroke-[2.5]" />
-                  <span>+ قراءة حيوية جديدة</span>
-                </button>
-              )}
-            </div>
-
-            <div dir="ltr" className="grid grid-cols-2 sm:grid-cols-12 gap-2 text-xs">
-              <label className="sm:col-span-3 flex flex-col gap-0.5 px-2 py-1.5 rounded-xl border border-slate-200 bg-white focus-within:border-rose-500">
-                <span className="text-[10.5px] font-black text-slate-700">BP (mmHg):</span>
-                <input
-                  ref={bpInputRef}
-                  type="text"
-                  readOnly={isPrintOnly}
-                  value={u.vitalSigns?.bp || ''}
-                  onChange={(e) =>
-                    updateUrology((p) => ({ ...p, vitalSigns: { ...p.vitalSigns, bp: e.target.value } }))
-                  }
-                  placeholder="120/80"
-                  className="w-full bg-transparent text-sm font-mono font-black text-slate-900 placeholder:font-normal placeholder:text-slate-300 focus:outline-none"
-                />
-                {latestPriorVitals?.bp && (
-                  <span dir="rtl" className="text-[9.5px] font-mono font-bold text-slate-500 truncate print:hidden">
-                    السابق: {latestPriorVitals.bp}
-                  </span>
-                )}
-              </label>
-
-              <label className="sm:col-span-2 flex flex-col gap-0.5 px-2 py-1.5 rounded-xl border border-slate-200 bg-white focus-within:border-rose-500">
-                <span className="text-[10.5px] font-black text-slate-700">Temp (°C):</span>
-                <input
-                  type="text"
-                  readOnly={isPrintOnly}
-                  value={u.vitalSigns?.temp || ''}
-                  onChange={(e) =>
-                    updateUrology((p) => ({ ...p, vitalSigns: { ...p.vitalSigns, temp: e.target.value } }))
-                  }
-                  placeholder="37.0"
-                  className="w-full bg-transparent text-sm font-mono font-black text-slate-900 placeholder:font-normal placeholder:text-slate-300 focus:outline-none"
-                />
-                {latestPriorVitals?.temp && (
-                  <span dir="rtl" className="text-[9.5px] font-mono font-bold text-slate-500 truncate print:hidden">
-                    السابق: {latestPriorVitals.temp}
-                  </span>
-                )}
-              </label>
-
-              <label className="sm:col-span-2 flex flex-col gap-0.5 px-2 py-1.5 rounded-xl border border-slate-200 bg-white focus-within:border-rose-500">
-                <span className="text-[10.5px] font-black text-slate-700">Pulse (bpm):</span>
-                <input
-                  type="text"
-                  readOnly={isPrintOnly}
-                  value={u.vitalSigns?.pulse || ''}
-                  onChange={(e) =>
-                    updateUrology((p) => ({ ...p, vitalSigns: { ...p.vitalSigns, pulse: e.target.value } }))
-                  }
-                  placeholder="76"
-                  className="w-full bg-transparent text-sm font-mono font-black text-slate-900 placeholder:font-normal placeholder:text-slate-300 focus:outline-none"
-                />
-                {latestPriorVitals?.pulse && (
-                  <span dir="rtl" className="text-[9.5px] font-mono font-bold text-slate-500 truncate print:hidden">
-                    السابق: {latestPriorVitals.pulse}
-                  </span>
-                )}
-              </label>
-
-              <label className="sm:col-span-5 flex flex-col gap-0.5 px-2 py-1.5 rounded-xl border border-slate-200 bg-white focus-within:border-rose-500">
-                <span className="text-[10.5px] font-black text-slate-700">Catheter / Stent in situ:</span>
-                <input
-                  type="text"
-                  readOnly={isPrintOnly}
-                  value={u.vitalSigns?.catheterInSitu || ''}
-                  onChange={(e) =>
-                    updateUrology((p) => ({
-                      ...p,
-                      vitalSigns: { ...p.vitalSigns, catheterInSitu: e.target.value },
-                    }))
-                  }
-                  placeholder="None / Foley / DJ..."
-                  className="w-full bg-transparent text-sm font-bold text-slate-900 placeholder:font-normal placeholder:text-slate-300 focus:outline-none"
-                />
-                {latestPriorVitals?.catheterInSitu && (
-                  <span dir="rtl" className="text-[9.5px] font-mono font-bold text-slate-500 truncate print:hidden">
-                    السابق: {latestPriorVitals.catheterInSitu}
-                  </span>
-                )}
-              </label>
-            </div>
-
-            {!isPrintOnly && (
-              <QuickChips
-                mode="replace"
-                chips={['None', 'Foley Catheter', 'DJ Stent Rt', 'DJ Stent Lt', 'DJ Bilateral', 'PCN', 'SPC']}
-                currentValue={u.vitalSigns?.catheterInSitu}
-                onSelect={(val) =>
-                  updateUrology((p) => ({
-                    ...p,
-                    vitalSigns: { ...p.vitalSigns, catheterInSitu: val },
-                  }))
-                }
-              />
-            )}
-
-            {/* الأرقام الحيوية السابقة بالتاريخ مباشرة تحت العلامات الحيوية */}
-            {vitalsHistoryRows.length > 0 && (
-              <div className="rounded-xl bg-slate-50 border border-slate-200/80 px-2.5 py-1.5 space-y-1 text-[11px]">
-                <span className="font-black text-slate-600 block">
-                  الأرقام الحيوية السابقة بالتاريخ ({vitalsHistoryRows.length}):
-                </span>
-                <div className="space-y-0.5">
-                  {vitalsHistoryRows.map((vr) => {
-                    const parts: string[] = [];
-                    if (vr.vitals.bp) parts.push(`BP ${vr.vitals.bp}`);
-                    if (vr.vitals.temp) parts.push(`Temp ${vr.vitals.temp}`);
-                    if (vr.vitals.pulse) parts.push(`Pulse ${vr.vitals.pulse}`);
-                    if (vr.vitals.catheterInSitu && vr.vitals.catheterInSitu !== 'None') {
-                      parts.push(`Catheter: ${vr.vitals.catheterInSitu}`);
-                    }
-                    return (
-                      <div
-                        key={vr.id}
-                        className="flex flex-wrap items-center justify-between gap-2 text-slate-800"
-                      >
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="px-1.5 py-0.2 rounded bg-white border border-slate-200 font-black text-slate-700">
-                            {vr.badgeText}
-                          </span>
-                          <span dir="ltr" className="font-mono font-black text-slate-700">
-                            {vr.date || '—'}
-                          </span>
-                          {vr.time && (
-                            <span dir="ltr" className="font-mono text-[10px] text-slate-400">
-                              {vr.time}
-                            </span>
-                          )}
-                          <span dir="ltr" className="font-mono font-bold text-slate-900">
-                            : {parts.join(' · ')}
-                          </span>
-                        </div>
-                        {vr.isDeletable && !isPrintOnly && (
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteDatedEntry(vr.id, vr.date)}
-                            className="text-slate-300 hover:text-rose-600 cursor-pointer print:hidden"
-                            title="حذف القراءة"
-                          >
-                            <Trash2 className="w-3 h-3" />
-                          </button>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-          </section>
-
           {/* 2. الشكوى الرئيسية (Teal) + التاريخ المرضي (Sky) */}
           <section
             dir="ltr"
@@ -2029,19 +1769,29 @@ export function UrologyPaperSheet({
                 <span className="text-[10.5px] font-black text-slate-600 block mb-0.5">
                   Chief Complaint (الشكوى الرئيسية):
                 </span>
-                <PaperTextarea
+                <ClinicalAutocompleteTextarea
                   rows={1}
                   value={examData.complaint || ''}
                   readOnly={isPrintOnly}
+                  fontScale={fontScale}
+                  suggestions={complaintSuggestions}
+                  multiValue={true}
+                  emptyHint="الشكاوى المسجلة (الأكثر استخداماً أولاً)"
                   onChange={(val) => setField('complaint', val)}
-                  placeholder="اكتب شكوى المريض أو اختر بضغطة واحدة من الأزرار أدناه..."
+                  onSelectSuggestion={(text) => void recordTerms('complaint', text)}
+                  onBlurCommit={(val) => void recordTerms('complaint', val)}
+                  onDeleteSuggestion={(id) => void deleteTerm('complaint', id)}
+                  placeholder="اكتب الشكوى أو أول حرف للبحث في الشكاوى المسجلة..."
                 />
               </label>
-              {!isPrintOnly && (
+              {!isPrintOnly && complaintTopChips.length > 0 && (
                 <QuickChips
-                  chips={UROLOGY_COMPLAINT_CHIPS}
+                  chips={complaintTopChips}
                   currentValue={examData.complaint}
-                  onSelect={(val) => setField('complaint', val)}
+                  onSelect={(val) => {
+                    setField('complaint', val);
+                    void recordTerms('complaint', val);
+                  }}
                 />
               )}
             </div>
@@ -2065,19 +1815,29 @@ export function UrologyPaperSheet({
                 <span className="text-[10.5px] font-black text-slate-600 block mb-0.5">
                   HPI Details (تفاصيل الشكوى والمدة والأعراض المصاحبة):
                 </span>
-                <PaperTextarea
+                <ClinicalAutocompleteTextarea
                   rows={1}
                   value={examData.historyOfPresentIllness || ''}
                   readOnly={isPrintOnly}
+                  fontScale={fontScale}
+                  suggestions={hpiSuggestions}
+                  multiValue={true}
+                  emptyHint="تفاصيل HPI المسجلة (الأكثر استخداماً أولاً)"
                   onChange={(val) => setField('historyOfPresentIllness', val)}
-                  placeholder="تفاصيل الشكوى، المدة، الحمى، الحصوات، القسطرة..."
+                  onSelectSuggestion={(text) => void recordTerms('hpi', text)}
+                  onBlurCommit={(val) => void recordTerms('hpi', val)}
+                  onDeleteSuggestion={(id) => void deleteTerm('hpi', id)}
+                  placeholder="اكتب تفاصيل الشكوى أو أول حرف للاقتراح من المسجل مسبقاً..."
                 />
               </label>
-              {!isPrintOnly && (
+              {!isPrintOnly && hpiTopChips.length > 0 && (
                 <QuickChips
-                  chips={HPI_MODIFIER_CHIPS}
+                  chips={hpiTopChips}
                   currentValue={examData.historyOfPresentIllness}
-                  onSelect={(val) => setField('historyOfPresentIllness', val)}
+                  onSelect={(val) => {
+                    setField('historyOfPresentIllness', val);
+                    void recordTerms('hpi', val);
+                  }}
                 />
               )}
             </div>
@@ -2213,236 +1973,38 @@ export function UrologyPaperSheet({
               )}
             </div>
 
-            <div className="grid grid-cols-12 gap-2 items-start">
-              {/* Rt Kidney / Loin */}
-              <div className="col-span-12 md:col-span-3 space-y-1.5 text-[11.5px] pt-1">
-                <div className="font-black text-xs text-[#074C3A] border-b border-emerald-200 pb-0.5">
-                  Rt Kidney & Loin
-                </div>
-                <div>
-                  <label className="block space-y-0.5">
-                    <span className="font-black text-[10.5px] text-slate-700 block">CVA Tenderness:</span>
-                    <PaperTextarea
-                      rows={1}
-                      baseFontSize={13}
-                      value={u.kub.rt.loinTenderness || ''}
-                      readOnly={isPrintOnly}
-                      onChange={(val) =>
-                        updateUrology((p) => ({
-                          ...p,
-                          kub: { ...p.kub, rt: { ...p.kub.rt, loinTenderness: val } },
-                        }))
-                      }
-                      placeholder="-ve / +ve..."
-                    />
-                  </label>
-                  {!isPrintOnly && (
-                    <QuickChips
-                      mode="replace"
-                      chips={['-ve', '+ve Mild', '+ve Severe']}
-                      currentValue={u.kub.rt.loinTenderness}
-                      onSelect={(val) =>
-                        updateUrology((p) => ({
-                          ...p,
-                          kub: { ...p.kub, rt: { ...p.kub.rt, loinTenderness: val } },
-                        }))
-                      }
-                    />
-                  )}
-                </div>
-                <label className="block space-y-0.5">
-                  <span className="font-black text-[10.5px] text-slate-700 block">Bimanual Palpation:</span>
-                  <PaperTextarea
-                    rows={1}
-                    baseFontSize={13}
-                    value={u.kub.rt.bimanualPalpation || ''}
-                    readOnly={isPrintOnly}
-                    onChange={(val) =>
-                      updateUrology((p) => ({
-                        ...p,
-                        kub: { ...p.kub, rt: { ...p.kub.rt, bimanualPalpation: val } },
-                      }))
-                    }
-                    placeholder="Not palpable..."
-                  />
-                </label>
-                <label className="block space-y-0.5">
-                  <span className="font-black text-[10.5px] text-slate-700 block">Scar / Swelling / PCN:</span>
-                  <PaperTextarea
-                    rows={1}
-                    baseFontSize={13}
-                    value={u.kub.rt.scarSwellingPcn || ''}
-                    readOnly={isPrintOnly}
-                    onChange={(val) =>
-                      updateUrology((p) => ({
-                        ...p,
-                        kub: { ...p.kub, rt: { ...p.kub.rt, scarSwellingPcn: val } },
-                      }))
-                    }
-                    placeholder="No scar / swelling..."
-                  />
-                </label>
-              </div>
+            <label className="block space-y-0.5">
+              <span className="font-black text-[10.5px] text-slate-700 block">
+                Examination Summary (ملخص الفحص):
+              </span>
+              <PaperTextarea
+                rows={2}
+                baseFontSize={13.5}
+                value={u.kub.summary !== undefined && u.kub.summary !== '' ? u.kub.summary : summarizeLegacyKub(u)}
+                readOnly={isPrintOnly}
+                onChange={(val) =>
+                  updateUrology((p) => ({
+                    ...p,
+                    kub: { ...p.kub, summary: val },
+                  }))
+                }
+                placeholder="ملخص فحص الكلى والحالب والمثانة (CVA tenderness, palpable kidney/bladder, scars...)"
+              />
+            </label>
 
-              {/* Center: KUB Diagram */}
-              <div className="col-span-12 md:col-span-6 flex flex-col items-center justify-center">
-                <KubAnatomyDiagram
-                  drawing={u.kub.drawing}
-                  onSaveDrawing={(val) =>
-                    updateUrology((p) => ({ ...p, kub: { ...p.kub, drawing: val } }))
-                  }
-                  drawingHistory={u.kub.drawingHistory}
-                  onAddSnapshot={(snap) =>
-                    updateUrology((p) => ({
-                      ...p,
-                      kub: {
-                        ...p.kub,
-                        drawingHistory: [...(p.kub.drawingHistory || []), snap],
-                      },
-                    }))
-                  }
-                  readOnly={isPrintOnly}
-                />
-              </div>
-
-              {/* Lt Kidney / Loin */}
-              <div className="col-span-12 md:col-span-3 space-y-1.5 text-[11.5px] pt-1">
-                <div className="font-black text-xs text-[#074C3A] border-b border-emerald-200 pb-0.5">
-                  Lt Kidney & Loin
-                </div>
-                <div>
-                  <label className="block space-y-0.5">
-                    <span className="font-black text-[10.5px] text-slate-700 block">CVA Tenderness:</span>
-                    <PaperTextarea
-                      rows={1}
-                      baseFontSize={13}
-                      value={u.kub.lt.loinTenderness || ''}
-                      readOnly={isPrintOnly}
-                      onChange={(val) =>
-                        updateUrology((p) => ({
-                          ...p,
-                          kub: { ...p.kub, lt: { ...p.kub.lt, loinTenderness: val } },
-                        }))
-                      }
-                      placeholder="-ve / +ve..."
-                    />
-                  </label>
-                  {!isPrintOnly && (
-                    <QuickChips
-                      mode="replace"
-                      chips={['-ve', '+ve Mild', '+ve Severe']}
-                      currentValue={u.kub.lt.loinTenderness}
-                      onSelect={(val) =>
-                        updateUrology((p) => ({
-                          ...p,
-                          kub: { ...p.kub, lt: { ...p.kub.lt, loinTenderness: val } },
-                        }))
-                      }
-                    />
-                  )}
-                </div>
-                <label className="block space-y-0.5">
-                  <span className="font-black text-[10.5px] text-slate-700 block">Bimanual Palpation:</span>
-                  <PaperTextarea
-                    rows={1}
-                    baseFontSize={13}
-                    value={u.kub.lt.bimanualPalpation || ''}
-                    readOnly={isPrintOnly}
-                    onChange={(val) =>
-                      updateUrology((p) => ({
-                        ...p,
-                        kub: { ...p.kub, lt: { ...p.kub.lt, bimanualPalpation: val } },
-                      }))
-                    }
-                    placeholder="Not palpable..."
-                  />
-                </label>
-                <label className="block space-y-0.5">
-                  <span className="font-black text-[10.5px] text-slate-700 block">Scar / Swelling / PCN:</span>
-                  <PaperTextarea
-                    rows={1}
-                    baseFontSize={13}
-                    value={u.kub.lt.scarSwellingPcn || ''}
-                    readOnly={isPrintOnly}
-                    onChange={(val) =>
-                      updateUrology((p) => ({
-                        ...p,
-                        kub: { ...p.kub, lt: { ...p.kub.lt, scarSwellingPcn: val } },
-                      }))
-                    }
-                    placeholder="No scar / swelling..."
-                  />
-                </label>
-              </div>
-            </div>
-
-            {/* Urinary Bladder & Suprapubic */}
-            <div className="grid grid-cols-12 gap-2 text-[11.5px] pt-1.5 border-t border-slate-100">
-              <label className="col-span-6 sm:col-span-3 flex flex-col gap-0.5">
-                <span className="font-black text-[10.5px] text-slate-700">Suprapubic Tenderness:</span>
-                <PaperTextarea
-                  rows={1}
-                  baseFontSize={12.5}
-                  value={u.kub.bladder.suprapubicTenderness || ''}
-                  readOnly={isPrintOnly}
-                  onChange={(val) =>
-                    updateUrology((p) => ({
-                      ...p,
-                      kub: { ...p.kub, bladder: { ...p.kub.bladder, suprapubicTenderness: val } },
-                    }))
-                  }
-                  placeholder="-ve / +ve..."
-                />
-              </label>
-              <label className="col-span-6 sm:col-span-3 flex flex-col gap-0.5">
-                <span className="font-black text-[10.5px] text-slate-700">Palpable Bladder:</span>
-                <PaperTextarea
-                  rows={1}
-                  baseFontSize={12.5}
-                  value={u.kub.bladder.palpableBladder || ''}
-                  readOnly={isPrintOnly}
-                  onChange={(val) =>
-                    updateUrology((p) => ({
-                      ...p,
-                      kub: { ...p.kub, bladder: { ...p.kub.bladder, palpableBladder: val } },
-                    }))
-                  }
-                  placeholder="Empty / Full..."
-                />
-              </label>
-              <label className="col-span-6 sm:col-span-3 flex flex-col gap-0.5">
-                <span className="font-black text-[10.5px] text-slate-700">Suprapubic Scar / SPC:</span>
-                <PaperTextarea
-                  rows={1}
-                  baseFontSize={12.5}
-                  value={u.kub.bladder.catheterScar || ''}
-                  readOnly={isPrintOnly}
-                  onChange={(val) =>
-                    updateUrology((p) => ({
-                      ...p,
-                      kub: { ...p.kub, bladder: { ...p.kub.bladder, catheterScar: val } },
-                    }))
-                  }
-                  placeholder="None..."
-                />
-              </label>
-              <label className="col-span-6 sm:col-span-3 flex flex-col gap-0.5">
-                <span className="font-black text-[10.5px] text-slate-700">Pelvic / Stress Test:</span>
-                <PaperTextarea
-                  rows={1}
-                  baseFontSize={12.5}
-                  value={u.kub.bladder.pelvicFindings || ''}
-                  readOnly={isPrintOnly}
-                  onChange={(val) =>
-                    updateUrology((p) => ({
-                      ...p,
-                      kub: { ...p.kub, bladder: { ...p.kub.bladder, pelvicFindings: val } },
-                    }))
-                  }
-                  placeholder="Findings..."
-                />
-              </label>
-            </div>
+            <CustomSectionFieldsBlock
+              section="kub"
+              permanentFields={permanentCustomFields}
+              visitFields={visitCustomFields}
+              values={customFieldValues}
+              isPrintOnly={isPrintOnly}
+              fontScale={fontScale}
+              onChangeValue={handleCustomFieldValueChange}
+              onAddPermanentField={addPermanentCustomField}
+              onDeletePermanentField={deletePermanentCustomField}
+              onAddVisitField={handleAddVisitCustomField}
+              onDeleteVisitField={handleDeleteVisitCustomField}
+            />
           </section>
         </div>
 
@@ -2472,188 +2034,60 @@ export function UrologyPaperSheet({
                   onClick={fillNormalProstateGenitalia}
                   className="text-[11px] font-black px-2.5 py-0.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-[#074C3A] border border-emerald-200 cursor-pointer print:hidden"
                 >
-                  ✓ Normal DRE & Genitalia
+                  ✓ Normal DRE
                 </button>
               )}
             </div>
 
-            <div className="grid grid-cols-12 gap-3 items-start">
-              <div className="col-span-12 md:col-span-7 grid grid-cols-2 gap-x-2.5 gap-y-1.5 text-[11.5px]">
-                <label className="block space-y-0.5">
-                  <span className="font-black text-[10.5px] text-slate-700 block">Prostate Size (DRE):</span>
-                  <PaperTextarea
-                    rows={1}
-                    baseFontSize={13}
-                    value={u.prostateGenitalia.prostateSize || ''}
-                    readOnly={isPrintOnly}
-                    onChange={(val) =>
-                      updateUrology((p) => ({
-                        ...p,
-                        prostateGenitalia: { ...p.prostateGenitalia, prostateSize: val },
-                      }))
-                    }
-                    placeholder="Normal / Grade I-III..."
-                  />
-                </label>
-                <div>
-                  <label className="block space-y-0.5">
-                    <span className="font-black text-[10.5px] text-slate-700 block">Consistency:</span>
-                    <PaperTextarea
-                      rows={1}
-                      baseFontSize={13}
-                      value={u.prostateGenitalia.consistency || ''}
-                      readOnly={isPrintOnly}
-                      onChange={(val) =>
-                        updateUrology((p) => ({
-                          ...p,
-                          prostateGenitalia: { ...p.prostateGenitalia, consistency: val },
-                        }))
-                      }
-                      placeholder="Firm-Elastic..."
-                    />
-                  </label>
-                  {!isPrintOnly && (
-                    <QuickChips
-                      mode="replace"
-                      chips={['Firm-Elastic', 'Boggy / Soft', 'Hard / Nodular']}
-                      currentValue={u.prostateGenitalia.consistency}
-                      onSelect={(val) =>
-                        updateUrology((p) => ({
-                          ...p,
-                          prostateGenitalia: { ...p.prostateGenitalia, consistency: val },
-                        }))
-                      }
-                    />
-                  )}
-                </div>
-                <label className="block space-y-0.5">
-                  <span className="font-black text-[10.5px] text-slate-700 block">Median Sulcus:</span>
-                  <PaperTextarea
-                    rows={1}
-                    baseFontSize={13}
-                    value={u.prostateGenitalia.medianSulcus || ''}
-                    readOnly={isPrintOnly}
-                    onChange={(val) =>
-                      updateUrology((p) => ({
-                        ...p,
-                        prostateGenitalia: { ...p.prostateGenitalia, medianSulcus: val },
-                      }))
-                    }
-                    placeholder="Preserved / Obliterated..."
-                  />
-                </label>
-                <label className="block space-y-0.5">
-                  <span className="font-black text-[10.5px] text-slate-700 block">DRE Tenderness:</span>
-                  <PaperTextarea
-                    rows={1}
-                    baseFontSize={13}
-                    value={u.prostateGenitalia.tenderness || ''}
-                    readOnly={isPrintOnly}
-                    onChange={(val) =>
-                      updateUrology((p) => ({
-                        ...p,
-                        prostateGenitalia: { ...p.prostateGenitalia, tenderness: val },
-                      }))
-                    }
-                    placeholder="Non-tender / Tender..."
-                  />
-                </label>
-                <label className="block space-y-0.5">
-                  <span className="font-black text-[10.5px] text-slate-700 block">Urethral Meatus:</span>
-                  <PaperTextarea
-                    rows={1}
-                    baseFontSize={13}
-                    value={u.prostateGenitalia.urethralMeatus || ''}
-                    readOnly={isPrintOnly}
-                    onChange={(val) =>
-                      updateUrology((p) => ({
-                        ...p,
-                        prostateGenitalia: { ...p.prostateGenitalia, urethralMeatus: val },
-                      }))
-                    }
-                    placeholder="Normal / No discharge..."
-                  />
-                </label>
-                <label className="block space-y-0.5">
-                  <span className="font-black text-[10.5px] text-slate-700 block">Penis / Shaft:</span>
-                  <PaperTextarea
-                    rows={1}
-                    baseFontSize={13}
-                    value={u.prostateGenitalia.penisShaft || ''}
-                    readOnly={isPrintOnly}
-                    onChange={(val) =>
-                      updateUrology((p) => ({
-                        ...p,
-                        prostateGenitalia: { ...p.prostateGenitalia, penisShaft: val },
-                      }))
-                    }
-                    placeholder="Normal / Plaques..."
-                  />
-                </label>
-                <label className="block space-y-0.5">
-                  <span className="font-black text-[10.5px] text-slate-700 block">Hernial Orifices / LNs:</span>
-                  <PaperTextarea
-                    rows={1}
-                    baseFontSize={13}
-                    value={u.prostateGenitalia.hernialOrifices || ''}
-                    readOnly={isPrintOnly}
-                    onChange={(val) =>
-                      updateUrology((p) => ({
-                        ...p,
-                        prostateGenitalia: { ...p.prostateGenitalia, hernialOrifices: val },
-                      }))
-                    }
-                    placeholder="Intact..."
-                  />
-                </label>
-                <label className="block space-y-0.5">
-                  <span className="font-black text-[10.5px] text-slate-700 block">Rectal Mucosa / Others:</span>
-                  <PaperTextarea
-                    rows={1}
-                    baseFontSize={13}
-                    value={u.prostateGenitalia.rectalMucosa || ''}
-                    readOnly={isPrintOnly}
-                    onChange={(val) =>
-                      updateUrology((p) => ({
-                        ...p,
-                        prostateGenitalia: { ...p.prostateGenitalia, rectalMucosa: val },
-                      }))
-                    }
-                    placeholder="Mobile / Normal tone..."
-                  />
-                </label>
-              </div>
-
-              <div className="col-span-12 md:col-span-5">
-                <ProstateBladderDiagram
-                  selectedGrade={u.prostateGenitalia.prostateSize}
-                  onSelectGrade={(val) =>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-[11.5px]">
+              <label className="block space-y-0.5">
+                <span className="font-black text-[10.5px] text-slate-700 block">Prostate Size (DRE):</span>
+                <PaperTextarea
+                  rows={1}
+                  baseFontSize={13}
+                  value={u.prostateGenitalia.prostateSize || ''}
+                  readOnly={isPrintOnly}
+                  onChange={(val) =>
                     updateUrology((p) => ({
                       ...p,
                       prostateGenitalia: { ...p.prostateGenitalia, prostateSize: val },
                     }))
                   }
-                  drawing={u.prostateGenitalia.drawing}
-                  onSaveDrawing={(val) =>
-                    updateUrology((p) => ({
-                      ...p,
-                      prostateGenitalia: { ...p.prostateGenitalia, drawing: val },
-                    }))
-                  }
-                  drawingHistory={u.prostateGenitalia.drawingHistory}
-                  onAddSnapshot={(snap) =>
-                    updateUrology((p) => ({
-                      ...p,
-                      prostateGenitalia: {
-                        ...p.prostateGenitalia,
-                        drawingHistory: [...(p.prostateGenitalia.drawingHistory || []), snap],
-                      },
-                    }))
-                  }
-                  readOnly={isPrintOnly}
+                  placeholder="Normal / Grade I-III..."
                 />
-              </div>
+              </label>
+
+              <label className="block space-y-0.5">
+                <span className="font-black text-[10.5px] text-slate-700 block">Median Sulcus:</span>
+                <PaperTextarea
+                  rows={1}
+                  baseFontSize={13}
+                  value={u.prostateGenitalia.medianSulcus || ''}
+                  readOnly={isPrintOnly}
+                  onChange={(val) =>
+                    updateUrology((p) => ({
+                      ...p,
+                      prostateGenitalia: { ...p.prostateGenitalia, medianSulcus: val },
+                    }))
+                  }
+                  placeholder="Preserved / Obliterated..."
+                />
+              </label>
             </div>
+
+            <CustomSectionFieldsBlock
+              section="prostate"
+              permanentFields={permanentCustomFields}
+              visitFields={visitCustomFields}
+              values={customFieldValues}
+              isPrintOnly={isPrintOnly}
+              fontScale={fontScale}
+              onChangeValue={handleCustomFieldValueChange}
+              onAddPermanentField={addPermanentCustomField}
+              onDeletePermanentField={deletePermanentCustomField}
+              onAddVisitField={handleAddVisitCustomField}
+              onDeleteVisitField={handleDeleteVisitCustomField}
+            />
           </section>
 
           {/* 5. Scrotum, Testes & Andrology (Indigo) */}
@@ -2672,205 +2106,94 @@ export function UrologyPaperSheet({
                   onClick={fillNormalScrotum}
                   className="text-[11px] font-black px-2.5 py-0.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-[#074C3A] border border-emerald-200 cursor-pointer print:hidden"
                 >
-                  ✓ Normal Scrotum
+                  ✓ Normal Cord
                 </button>
               )}
             </div>
 
-            <div className="grid grid-cols-12 gap-2 items-start">
-              {/* Rt Hemiscrotum */}
-              <div className="col-span-12 md:col-span-4 space-y-1.5 text-[11.5px]">
-                <div className="font-black text-xs text-indigo-900 border-b border-indigo-200 pb-0.5">
-                  Rt Hemiscrotum
-                </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-[11.5px]">
+              <div>
                 <label className="block space-y-0.5">
-                  <span className="font-black text-[10.5px] text-slate-700 block">Testis:</span>
+                  <span className="font-black text-[10.5px] text-slate-700 block">
+                    Rt Cord / Varicocele:
+                  </span>
                   <PaperTextarea
                     rows={1}
                     baseFontSize={12.5}
-                    value={u.scrotum.rt.testis || ''}
+                    value={u.scrotum.rt.varicocele || ''}
                     readOnly={isPrintOnly}
                     onChange={(val) =>
                       updateUrology((p) => ({
                         ...p,
-                        scrotum: { ...p.scrotum, rt: { ...p.scrotum.rt, testis: val } },
+                        scrotum: { ...p.scrotum, rt: { ...p.scrotum.rt, varicocele: val } },
                       }))
                     }
-                    placeholder="Normal size & consistency..."
+                    placeholder="None / Grade I-III..."
                   />
                 </label>
-                <label className="block space-y-0.5">
-                  <span className="font-black text-[10.5px] text-slate-700 block">Epididymis:</span>
-                  <PaperTextarea
-                    rows={1}
-                    baseFontSize={12.5}
-                    value={u.scrotum.rt.epididymis || ''}
-                    readOnly={isPrintOnly}
-                    onChange={(val) =>
+                {!isPrintOnly && (
+                  <QuickChips
+                    mode="replace"
+                    chips={['None', 'Grade I', 'Grade II', 'Grade III']}
+                    currentValue={u.scrotum.rt.varicocele}
+                    onSelect={(val) =>
                       updateUrology((p) => ({
                         ...p,
-                        scrotum: { ...p.scrotum, rt: { ...p.scrotum.rt, epididymis: val } },
+                        scrotum: { ...p.scrotum, rt: { ...p.scrotum.rt, varicocele: val } },
                       }))
                     }
-                    placeholder="Normal, non-tender..."
                   />
-                </label>
-                <div>
-                  <label className="block space-y-0.5">
-                    <span className="font-black text-[10.5px] text-slate-700 block">Cord / Varicocele:</span>
-                    <PaperTextarea
-                      rows={1}
-                      baseFontSize={12.5}
-                      value={u.scrotum.rt.varicocele || ''}
-                      readOnly={isPrintOnly}
-                      onChange={(val) =>
-                        updateUrology((p) => ({
-                          ...p,
-                          scrotum: { ...p.scrotum, rt: { ...p.scrotum.rt, varicocele: val } },
-                        }))
-                      }
-                      placeholder="None / Grade I-III..."
-                    />
-                  </label>
-                  {!isPrintOnly && (
-                    <QuickChips
-                      mode="replace"
-                      chips={['None', 'Grade I', 'Grade II', 'Grade III']}
-                      currentValue={u.scrotum.rt.varicocele}
-                      onSelect={(val) =>
-                        updateUrology((p) => ({
-                          ...p,
-                          scrotum: { ...p.scrotum, rt: { ...p.scrotum.rt, varicocele: val } },
-                        }))
-                      }
-                    />
-                  )}
-                </div>
-                <label className="block space-y-0.5">
-                  <span className="font-black text-[10.5px] text-slate-700 block">Hydrocele / Mass:</span>
-                  <PaperTextarea
-                    rows={1}
-                    baseFontSize={12.5}
-                    value={u.scrotum.rt.hydroceleMass || ''}
-                    readOnly={isPrintOnly}
-                    onChange={(val) =>
-                      updateUrology((p) => ({
-                        ...p,
-                        scrotum: { ...p.scrotum, rt: { ...p.scrotum.rt, hydroceleMass: val } },
-                      }))
-                    }
-                    placeholder="-ve / +ve..."
-                  />
-                </label>
+                )}
               </div>
 
-              {/* Center: Scrotum Diagram */}
-              <div className="col-span-12 md:col-span-4">
-                <ScrotumAnatomyDiagram
-                  drawing={u.scrotum.drawing}
-                  onSaveDrawing={(val) =>
-                    updateUrology((p) => ({ ...p, scrotum: { ...p.scrotum, drawing: val } }))
-                  }
-                  drawingHistory={u.scrotum.drawingHistory}
-                  onAddSnapshot={(snap) =>
-                    updateUrology((p) => ({
-                      ...p,
-                      scrotum: {
-                        ...p.scrotum,
-                        drawingHistory: [...(p.scrotum.drawingHistory || []), snap],
-                      },
-                    }))
-                  }
-                  readOnly={isPrintOnly}
-                />
-              </div>
-
-              {/* Lt Hemiscrotum */}
-              <div className="col-span-12 md:col-span-4 space-y-1.5 text-[11.5px]">
-                <div className="font-black text-xs text-indigo-900 border-b border-indigo-200 pb-0.5">
-                  Lt Hemiscrotum
-                </div>
+              <div>
                 <label className="block space-y-0.5">
-                  <span className="font-black text-[10.5px] text-slate-700 block">Testis:</span>
+                  <span className="font-black text-[10.5px] text-slate-700 block">
+                    Lt Cord / Varicocele:
+                  </span>
                   <PaperTextarea
                     rows={1}
                     baseFontSize={12.5}
-                    value={u.scrotum.lt.testis || ''}
+                    value={u.scrotum.lt.varicocele || ''}
                     readOnly={isPrintOnly}
                     onChange={(val) =>
                       updateUrology((p) => ({
                         ...p,
-                        scrotum: { ...p.scrotum, lt: { ...p.scrotum.lt, testis: val } },
+                        scrotum: { ...p.scrotum, lt: { ...p.scrotum.lt, varicocele: val } },
                       }))
                     }
-                    placeholder="Normal size & consistency..."
+                    placeholder="None / Grade I-III..."
                   />
                 </label>
-                <label className="block space-y-0.5">
-                  <span className="font-black text-[10.5px] text-slate-700 block">Epididymis:</span>
-                  <PaperTextarea
-                    rows={1}
-                    baseFontSize={12.5}
-                    value={u.scrotum.lt.epididymis || ''}
-                    readOnly={isPrintOnly}
-                    onChange={(val) =>
+                {!isPrintOnly && (
+                  <QuickChips
+                    mode="replace"
+                    chips={['None', 'Grade I', 'Grade II', 'Grade III']}
+                    currentValue={u.scrotum.lt.varicocele}
+                    onSelect={(val) =>
                       updateUrology((p) => ({
                         ...p,
-                        scrotum: { ...p.scrotum, lt: { ...p.scrotum.lt, epididymis: val } },
+                        scrotum: { ...p.scrotum, lt: { ...p.scrotum.lt, varicocele: val } },
                       }))
                     }
-                    placeholder="Normal, non-tender..."
                   />
-                </label>
-                <div>
-                  <label className="block space-y-0.5">
-                    <span className="font-black text-[10.5px] text-slate-700 block">Cord / Varicocele:</span>
-                    <PaperTextarea
-                      rows={1}
-                      baseFontSize={12.5}
-                      value={u.scrotum.lt.varicocele || ''}
-                      readOnly={isPrintOnly}
-                      onChange={(val) =>
-                        updateUrology((p) => ({
-                          ...p,
-                          scrotum: { ...p.scrotum, lt: { ...p.scrotum.lt, varicocele: val } },
-                        }))
-                      }
-                      placeholder="None / Grade I-III..."
-                    />
-                  </label>
-                  {!isPrintOnly && (
-                    <QuickChips
-                      mode="replace"
-                      chips={['None', 'Grade I', 'Grade II', 'Grade III']}
-                      currentValue={u.scrotum.lt.varicocele}
-                      onSelect={(val) =>
-                        updateUrology((p) => ({
-                          ...p,
-                          scrotum: { ...p.scrotum, lt: { ...p.scrotum.lt, varicocele: val } },
-                        }))
-                      }
-                    />
-                  )}
-                </div>
-                <label className="block space-y-0.5">
-                  <span className="font-black text-[10.5px] text-slate-700 block">Hydrocele / Mass:</span>
-                  <PaperTextarea
-                    rows={1}
-                    baseFontSize={12.5}
-                    value={u.scrotum.lt.hydroceleMass || ''}
-                    readOnly={isPrintOnly}
-                    onChange={(val) =>
-                      updateUrology((p) => ({
-                        ...p,
-                        scrotum: { ...p.scrotum, lt: { ...p.scrotum.lt, hydroceleMass: val } },
-                      }))
-                    }
-                    placeholder="-ve / +ve..."
-                  />
-                </label>
+                )}
               </div>
             </div>
+
+            <CustomSectionFieldsBlock
+              section="scrotum"
+              permanentFields={permanentCustomFields}
+              visitFields={visitCustomFields}
+              values={customFieldValues}
+              isPrintOnly={isPrintOnly}
+              fontScale={fontScale}
+              onChangeValue={handleCustomFieldValueChange}
+              onAddPermanentField={addPermanentCustomField}
+              onDeletePermanentField={deletePermanentCustomField}
+              onAddVisitField={handleAddVisitCustomField}
+              onDeleteVisitField={handleDeleteVisitCustomField}
+            />
           </section>
 
           {/* 6. Office Ultrasound, Live Sonar & Uroflowmetry (Cyan) */}
@@ -3345,11 +2668,19 @@ export function UrologyPaperSheet({
                     <span className="text-[10px] font-black text-slate-600">
                       {idx + 1}. Investigation Name:
                     </span>
-                    <PaperTextarea
+                    <ClinicalAutocompleteTextarea
                       rows={1}
+                      baseFontSize={12}
                       value={item.name || ''}
                       readOnly={isPrintOnly}
+                      fontScale={fontScale}
+                      suggestions={investigationSuggestions}
+                      multiValue={false}
+                      emptyHint="قائمة التحاليل والأشعة المسجلة (اكتب مثلاً CT...)"
                       onChange={(val) => updatePresentItem(idx, 'name', val)}
+                      onSelectSuggestion={(text) => void recordTerms('investigation', text)}
+                      onBlurCommit={(val) => void recordTerms('investigation', val)}
+                      onDeleteSuggestion={(id) => void deleteTerm('investigation', id)}
                       placeholder="Urine Analysis / CT KUB / PSA..."
                       className="text-[11.5px]"
                     />
@@ -3380,13 +2711,16 @@ export function UrologyPaperSheet({
                 </div>
               ))}
 
-              {!isPrintOnly && (
+              {!isPrintOnly && investigationTopChips.length > 0 && (
                 <div className="flex flex-wrap gap-1 pt-0.5 print:hidden">
-                  {INVESTIGATION_CHIPS.slice(0, 8).map((inv) => (
+                  {investigationTopChips.slice(0, 8).map((inv) => (
                     <button
                       key={`pres-${inv}`}
                       type="button"
-                      onClick={() => addPresentItem(inv)}
+                      onClick={() => {
+                        addPresentItem(inv);
+                        void recordTerms('investigation', inv);
+                      }}
                       className="px-2 py-0.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-[#E3F5EE] hover:border-[#0B7B5E] text-[10px] font-bold text-slate-700 cursor-pointer"
                     >
                       + {inv}
@@ -3418,11 +2752,19 @@ export function UrologyPaperSheet({
                     <span className="text-[10px] font-black text-slate-600">
                       {idx + 1}. Needed Investigation:
                     </span>
-                    <PaperTextarea
+                    <ClinicalAutocompleteTextarea
                       rows={1}
+                      baseFontSize={12}
                       value={item.name || ''}
                       readOnly={isPrintOnly}
+                      fontScale={fontScale}
+                      suggestions={investigationSuggestions}
+                      multiValue={false}
+                      emptyHint="قائمة التحاليل والأشعة المسجلة (اكتب مثلاً CT...)"
                       onChange={(val) => updateNeedItem(idx, 'name', val)}
+                      onSelectSuggestion={(text) => void recordTerms('investigation', text)}
+                      onBlurCommit={(val) => void recordTerms('investigation', val)}
+                      onDeleteSuggestion={(id) => void deleteTerm('investigation', id)}
                       placeholder="Investigation needed..."
                       className="text-[11.5px]"
                     />
@@ -3453,13 +2795,16 @@ export function UrologyPaperSheet({
                 </div>
               ))}
 
-              {!isPrintOnly && (
+              {!isPrintOnly && investigationTopChips.length > 0 && (
                 <div className="flex flex-wrap gap-1 pt-0.5 print:hidden">
-                  {INVESTIGATION_CHIPS.map((inv) => (
+                  {investigationTopChips.map((inv) => (
                     <button
                       key={`need-${inv}`}
                       type="button"
-                      onClick={() => addNeedItem(inv)}
+                      onClick={() => {
+                        addNeedItem(inv);
+                        void recordTerms('investigation', inv);
+                      }}
                       className="px-2 py-0.5 rounded-lg border border-orange-200 bg-orange-50/60 hover:bg-orange-100 text-[10px] font-bold text-orange-950 cursor-pointer"
                     >
                       + {inv}
@@ -3652,14 +2997,6 @@ export function UrologyPaperSheet({
                 {displayedHistoryCards.map((card) => {
                   const isCollapsed = !isPrintOnly && Boolean(collapsedHistoryIds[card.id]);
 
-                  const vitalsParts: string[] = [];
-                  if (card.vitals?.bp) vitalsParts.push(`BP ${card.vitals.bp}`);
-                  if (card.vitals?.temp) vitalsParts.push(`T ${card.vitals.temp}`);
-                  if (card.vitals?.pulse) vitalsParts.push(`Pulse ${card.vitals.pulse}`);
-                  if (card.vitals?.catheterInSitu && card.vitals.catheterInSitu !== 'None') {
-                    vitalsParts.push(`Catheter: ${card.vitals.catheterInSitu}`);
-                  }
-
                   const usParts: string[] = [];
                   if (card.ultrasound?.rtKidney) usParts.push(`Rt K: ${card.ultrasound.rtKidney}`);
                   if (card.ultrasound?.ltKidney) usParts.push(`Lt K: ${card.ultrasound.ltKidney}`);
@@ -3710,19 +3047,11 @@ export function UrologyPaperSheet({
                               {card.historyOfPresentIllness ? ` — ${card.historyOfPresentIllness}` : ''}
                             </div>
                           )}
-                          {vitalsParts.length > 0 && (
-                            <div>
-                              <strong className="text-rose-800">الحيوية:</strong>{' '}
-                              <span dir="ltr" className="font-mono font-bold">
-                                {vitalsParts.join(' · ')}
-                              </span>
-                            </div>
-                          )}
-                          {(card.kubSummary || card.prostateSummary || card.scrotumSummary) && (
+                          {(card.kubSummary || card.prostateSummary || card.scrotumSummary || card.customFieldsSummary) && (
                             <div>
                               <strong className="text-emerald-800">الفحص:</strong>{' '}
                               <span dir="ltr" className="font-mono">
-                                {[card.kubSummary, card.prostateSummary, card.scrotumSummary]
+                                {[card.kubSummary, card.prostateSummary, card.scrotumSummary, card.customFieldsSummary]
                                   .filter(Boolean)
                                   .join(' | ')}
                               </span>

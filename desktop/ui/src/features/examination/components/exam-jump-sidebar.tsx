@@ -22,15 +22,6 @@ const JUMP_SECTIONS: Array<{
   colorClass: string;
 }> = [
   {
-    id: 'vitals',
-    letter: 'V',
-    sectionId: 'section-vitals',
-    focusSelector: 'input, textarea',
-    title: 'العلامات الحيوية Vitals (اضغط V أو Alt+V)',
-    tooltip: 'Vital Signs (V)',
-    colorClass: 'bg-rose-50 hover:bg-rose-600 hover:text-white text-rose-800 border-rose-200',
-  },
-  {
     id: 'complaint',
     letter: 'C',
     sectionId: 'section-complaint',

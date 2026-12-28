@@ -571,7 +571,12 @@ export function EntExaminationForm({
     }
 
     isSaveInFlightRef.current = true;
-    if (showToast) setIsSaving(true);
+    if (showToast) {
+      setIsSaving(true);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('clinic:flush-clinical-terms'));
+      }
+    }
     try {
       let res: ApiResponse<any>;
       if (showToast) {
@@ -703,6 +708,9 @@ export function EntExaminationForm({
     }
 
     setIsFinishing(true);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('clinic:flush-clinical-terms'));
+    }
     try {
       const res = await finishAndSubmitExamAction(
         targetApptId || targetVisitId,

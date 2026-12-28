@@ -919,6 +919,7 @@ export class AppointmentsService {
           vitalSigns: { bp: '', temp: '', pulse: '', catheterInSitu: 'None' },
           ipss: { totalScore: '', severity: '', qol: '', scores: [0, 0, 0, 0, 0, 0, 0] },
           kub: {
+            summary: '',
             rt: { loinTenderness: '', bimanualPalpation: '', scarSwellingPcn: '', others: '' },
             lt: { loinTenderness: '', bimanualPalpation: '', scarSwellingPcn: '', others: '' },
             bladder: { suprapubicTenderness: '', palpableBladder: '', catheterScar: '', pelvicFindings: '' },
@@ -1154,11 +1155,15 @@ export class AppointmentsService {
         );
         const hasExamFindings = Boolean(
           urology?.ipss?.totalScore ||
+            urology?.kub?.summary ||
             urology?.kub?.rt?.loinTenderness ||
             urology?.kub?.lt?.loinTenderness ||
             urology?.prostateGenitalia?.prostateSize ||
+            urology?.prostateGenitalia?.medianSulcus ||
             urology?.scrotum?.rt?.varicocele ||
             urology?.scrotum?.lt?.varicocele ||
+            (ent.customFieldValues &&
+              Object.values(ent.customFieldValues).some((val: any) => String(val || '').trim().length > 0)) ||
             investigations?.presentList?.some((x: any) => String(x?.name || '').trim()) ||
             investigations?.needList?.some((x: any) => String(x?.name || '').trim()),
         );
@@ -1198,6 +1203,11 @@ export class AppointmentsService {
           prescriptionItems: rxItems,
           datedEntries,
           additionalVisits,
+          visitCustomFields: Array.isArray(ent.visitCustomFields) ? ent.visitCustomFields : [],
+          customFieldValues:
+            ent.customFieldValues && typeof ent.customFieldValues === 'object'
+              ? ent.customFieldValues
+              : {},
           hasMeaningfulData,
         };
       });
