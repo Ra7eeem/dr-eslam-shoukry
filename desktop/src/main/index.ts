@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, dialog, Menu, shell } from 'electron';
+import { app, BrowserWindow, ipcMain, dialog, Menu, shell, powerMonitor } from 'electron';
 import path from 'path';
 import os from 'os';
 import http from 'http';
@@ -1303,6 +1303,15 @@ if (gotTheLock) {
     }
     await createWindow();
     setupAutoUpdater();
+
+    // التعافي التلقائي فور استيقاظ الجهاز من وضع السكون (Sleep/Hibernate)
+    powerMonitor.on('resume', async () => {
+      appLog('🌅 [POWER] System resumed from sleep/hibernate. Verifying local services...');
+      const cfg = ConfigManager.load();
+      if (cfg.mode !== 'client') {
+        await ProcessSupervisor.recoverAfterSystemResume(projectRoot);
+      }
+    });
   });
 
   app.on('window-all-closed', () => {
