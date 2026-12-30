@@ -298,9 +298,9 @@ const PaperTextarea = React.memo(
             fontSize: `calc(${baseFontSize}px * ${scale})`,
             lineHeight: 1.48,
             fontWeight: 700,
-            minHeight: `${rows * Math.round(baseFontSize * 1.48 * scale)}px`,
+            minHeight: `${rows * Math.round(baseFontSize * 1.48 * scale) + 8}px`,
           }}
-          className={`w-full border-b border-dotted border-black bg-transparent px-1 py-0.5 font-bold text-slate-900 whitespace-pre-wrap break-words ${className}`}
+          className={`w-full rounded-xl border border-slate-200 bg-white px-2.5 py-1 font-bold text-slate-900 whitespace-pre-wrap break-words ${className}`}
         >
           {value || ''}
         </div>
@@ -326,7 +326,7 @@ const PaperTextarea = React.memo(
           lineHeight: 1.48,
           fontWeight: 700,
         }}
-        className={`w-full rounded-xl border border-slate-200 bg-white focus:border-[#0B7B5E] focus:ring-2 focus:ring-emerald-500/15 px-2.5 py-1 font-bold text-slate-900 placeholder:font-normal placeholder:text-slate-400 focus:outline-none resize-none overflow-hidden transition-colors print:rounded-none print:border-0 print:border-b print:border-dotted print:border-black print:bg-transparent print:px-1 print:py-0.5 print:placeholder:text-transparent ${className}`}
+        className={`w-full rounded-xl border border-slate-200 bg-white focus:border-[#0B7B5E] focus:ring-2 focus:ring-emerald-500/15 px-2.5 py-1 font-bold text-slate-900 placeholder:font-normal placeholder:text-slate-400 focus:outline-none resize-none overflow-hidden transition-colors print:placeholder:text-transparent ${className}`}
       />
     );
   },
@@ -1158,66 +1158,9 @@ export function UrologyPaperSheet({
     }
   };
 
+  // اختصارات لوحة المفاتيح تُدار بشكل موحد داخل ExamJumpSidebar (Ctrl + حرف القسم أو Alt + الحرف)
   const onJumpToSectionRef = React.useRef(onJumpToSection);
   onJumpToSectionRef.current = onJumpToSection;
-
-  // اختصارات لوحة المفاتيح الخاصة بالمسالك البولية
-  useEffect(() => {
-    if (isPrintOnly) return;
-    const triggerJump = (sectionId: string, focusSelector?: string) => {
-      if (onJumpToSectionRef.current) {
-        onJumpToSectionRef.current(sectionId, focusSelector);
-      } else {
-        jumpToSection(sectionId, focusSelector);
-      }
-    };
-
-    const handleKeyDown = (e: KeyboardEvent) => {
-      const targetTag = (e.target as HTMLElement)?.tagName?.toUpperCase();
-      const isInputFocused =
-        targetTag === 'INPUT' ||
-        targetTag === 'TEXTAREA' ||
-        targetTag === 'SELECT' ||
-        (e.target as HTMLElement)?.isContentEditable;
-
-      const key = e.key.toUpperCase();
-      const match = (letter: string) =>
-        (e.altKey && key === letter) ||
-        (!isInputFocused && !e.ctrlKey && !e.altKey && !e.metaKey && key === letter);
-
-      if (match('C')) {
-        e.preventDefault();
-        triggerJump('section-complaint', 'textarea');
-      } else if (match('H')) {
-        e.preventDefault();
-        triggerJump('section-history', 'textarea');
-      } else if (match('K')) {
-        e.preventDefault();
-        triggerJump('section-kub', 'textarea, input');
-      } else if (match('G')) {
-        e.preventDefault();
-        triggerJump('section-prostate', 'textarea, input');
-      } else if (match('U')) {
-        e.preventDefault();
-        triggerJump('section-scrotum', 'textarea, input');
-      } else if (match('S') && !e.altKey) {
-        e.preventDefault();
-        triggerJump('section-sonar', 'textarea, input');
-      } else if (match('I')) {
-        e.preventDefault();
-        triggerJump('section-investigations', 'textarea, input');
-      } else if (match('D')) {
-        e.preventDefault();
-        triggerJump('section-diagnosis', 'textarea, input');
-      } else if (match('F')) {
-        e.preventDefault();
-        triggerJump('section-visits', 'textarea, input');
-      }
-    };
-
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isPrintOnly]);
 
   // تعبئة سريعة للفحص الطبيعي بدون مسح أي بيانات كتبها الطبيب مسبقاً
   const fillNormalKub = () => {
@@ -1562,29 +1505,26 @@ export function UrologyPaperSheet({
         style={{
           zoom: !isPrintOnly && fontScale && fontScale !== 100 ? `${fontScale}%` : undefined,
         }}
-        className={
-          isPrintOnly
-            ? 'w-full text-black font-serif select-text space-y-0 p-0 m-0 relative'
-            : 'w-full text-slate-900 select-text space-y-3 print:space-y-0 print:p-0 print:m-0 relative'
-        }
+        className="w-full text-slate-900 select-text space-y-3 print:space-y-2.5 relative"
       >
         {/* ============================================================== */}
-        {/* ترويسة الطباعة الرسمية (تظهر عند الطباعة فقط دون تكرار في الشاشة) */}
+        {/* ترويسة الطباعة الرسمية (تظهر عند الطباعة/PDF فقط بنفس هوية ميدورا الأنيقة) */}
         {/* ============================================================== */}
         <div
           dir="rtl"
-          className="hidden print:flex items-center justify-between border-b-2 border-black pb-2 mb-2 font-sans"
+          data-pdf-keep="true"
+          className="hidden print:flex items-center justify-between rounded-2xl bg-[#074C3A] text-white px-4 py-2.5 shadow-2xs font-sans"
         >
           <div>
-            <h1 className="text-lg font-black">عيادة د. إسلام شكري — جراحة المسالك البولية والتناسلية والذكورة</h1>
-            <p className="text-xs font-bold">
+            <h1 className="text-base font-black text-white">عيادة د. إسلام شكري — جراحة المسالك البولية والتناسلية والذكورة</h1>
+            <p className="text-xs font-bold text-emerald-100 mt-0.5">
               المريض: {patient?.fullName || '—'} ·{' '}
               {patient?.age ? `${patient.age} سنة` : ''}{' '}
               {patient?.gender === 'MALE' ? '· ذكر' : patient?.gender === 'FEMALE' ? '· أنثى' : ''}
               {patient?.phone ? ` · ${patient.phone}` : ''}
             </p>
           </div>
-          <div className="text-left text-xs font-mono font-bold">
+          <div className="text-left text-xs font-mono font-black text-emerald-100 bg-white/10 border border-white/20 rounded-xl px-3 py-1.5">
             <div>File #: {examData.fileNo || '—'}</div>
             <div>Date: {activeEntryDate}</div>
           </div>
@@ -1593,17 +1533,12 @@ export function UrologyPaperSheet({
         {/* ============================================================== */}
         {/* الورقة الأولى (Sheet 1): الحالة، الحيوية، الشكوى، التاريخ، KUB */}
         {/* ============================================================== */}
-        <div
-          className={`sheet-page-1 ${
-            isPrintOnly
-              ? 'sheet-print-page w-full'
-              : 'space-y-3'
-          } transition-all duration-150 origin-top`}
-        >
+        <div className="space-y-3 print:space-y-2.5 transition-all duration-150 origin-top">
           {/* 0. شريط حالة الزيارة والتاريخ والبيانات الديموغرافية (بدون تكرار اسم المريض) */}
           <section
             dir="rtl"
-            className="bg-white rounded-2xl border border-emerald-200/80 border-s-4 border-s-emerald-600 shadow-2xs p-3 space-y-2.5 font-sans print:rounded-none print:border print:border-black print:p-2"
+            data-pdf-keep="true"
+            className="bg-white rounded-2xl border border-emerald-200/80 border-s-4 border-s-emerald-600 shadow-2xs p-3 space-y-2.5 font-sans"
           >
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
               <div className="flex items-center gap-2 flex-wrap">
@@ -1694,7 +1629,7 @@ export function UrologyPaperSheet({
             </div>
 
             {/* البيانات الديموغرافية بعناوين ظاهرة (بدون تكرار اسم المريض) */}
-            <div dir="ltr" className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs">
+            <div dir="ltr" className="grid grid-cols-2 sm:grid-cols-5 print:grid-cols-5 gap-2 text-xs">
               <label className="flex flex-col gap-0.5">
                 <span className="text-[10.5px] font-black text-slate-600">Residence (العنوان):</span>
                 <input
@@ -1779,12 +1714,13 @@ export function UrologyPaperSheet({
           {/* 2. الشكوى الرئيسية (Teal) + التاريخ المرضي (Sky) */}
           <section
             dir="ltr"
-            className="bg-white rounded-2xl border border-teal-200/80 border-s-4 border-s-teal-600 shadow-2xs p-3 space-y-3 font-sans print:rounded-none print:border print:border-black print:p-2"
+            data-pdf-keep="true"
+            className="bg-white rounded-2xl border border-teal-200/80 border-s-4 border-s-teal-600 shadow-2xs p-3 space-y-3 font-sans"
           >
             {/* Complaint */}
             <div id="section-complaint" className="space-y-1 scroll-mt-24 transition-all duration-300">
               <div className="flex items-center justify-between gap-2">
-                <span className="font-black text-xs inline-block px-2.5 py-0.5 rounded-lg bg-teal-50 text-teal-900 border border-teal-200 print:bg-transparent print:border-none print:text-black print:p-0 print:underline">
+                <span className="font-black text-xs inline-block px-2.5 py-0.5 rounded-lg bg-teal-50 text-teal-900 border border-teal-200">
                   Complaint ({isAddedNowMode ? 'البيانات الآن' : 'الزيارة الحالية'}):
                 </span>
               </div>
@@ -1825,11 +1761,11 @@ export function UrologyPaperSheet({
               className="pt-2 border-t border-slate-100 border-s-4 border-s-sky-500 ps-2.5 -ms-0.5 space-y-1 scroll-mt-24 transition-all duration-300"
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="font-black text-xs inline-block px-2.5 py-0.5 rounded-lg bg-sky-50 text-sky-900 border border-sky-200 print:bg-transparent print:border-none print:text-black print:p-0 print:underline">
+                <span className="font-black text-xs inline-block px-2.5 py-0.5 rounded-lg bg-sky-50 text-sky-900 border border-sky-200">
                   History of present illness:
                 </span>
                 {u.ipss?.totalScore && (
-                  <span className="text-[11px] font-black font-mono px-2 py-0.5 rounded bg-amber-100 text-amber-950 border border-amber-300 print:bg-transparent print:border-black">
+                  <span className="text-[11px] font-black font-mono px-2 py-0.5 rounded bg-amber-100 text-amber-950 border border-amber-300">
                     IPSS: {u.ipss.totalScore}/35 ({u.ipss.severity}) · QoL: {u.ipss.qol}
                   </span>
                 )}
@@ -1870,7 +1806,7 @@ export function UrologyPaperSheet({
               id="section-past-history"
               className="pt-2 border-t border-slate-100 border-s-4 border-s-sky-400 ps-2.5 -ms-0.5 space-y-2 text-[12px] scroll-mt-24 transition-all duration-300"
             >
-              <span className="font-black text-xs inline-block px-2.5 py-0.5 rounded-lg bg-sky-50 text-sky-900 border border-sky-200 print:bg-transparent print:border-none print:text-black print:p-0 print:underline">
+              <span className="font-black text-xs inline-block px-2.5 py-0.5 rounded-lg bg-sky-50 text-sky-900 border border-sky-200">
                 Past & Family History (البيانات الثابتة):
               </span>
 
@@ -1896,7 +1832,7 @@ export function UrologyPaperSheet({
                 )}
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 print:grid-cols-2 gap-2">
                 <label className="block space-y-0.5">
                   <span className="text-[10.5px] font-black text-slate-700 block">
                     Current Drugs (الأدوية المستمرة):
@@ -1910,7 +1846,7 @@ export function UrologyPaperSheet({
                   />
                 </label>
                 <label className="block space-y-0.5">
-                  <span className="text-[10.5px] font-black text-rose-800 block print:text-black">
+                  <span className="text-[10.5px] font-black text-rose-800 block">
                     Drug Allergies (الحساسية الدوائية):
                   </span>
                   <PaperTextarea
@@ -1945,7 +1881,7 @@ export function UrologyPaperSheet({
                 )}
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 print:grid-cols-2 gap-2">
                 <label className="block space-y-0.5">
                   <span className="text-[10.5px] font-black text-slate-700 block">
                     Other Operations (عمليات جراحية أخرى):
@@ -1978,11 +1914,12 @@ export function UrologyPaperSheet({
           <section
             id="section-kub"
             dir="ltr"
-            className="bg-white rounded-2xl border border-emerald-200/80 border-s-4 border-s-emerald-600 shadow-2xs p-3 space-y-2 scroll-mt-24 font-sans transition-all duration-300 print:rounded-none print:border print:border-black print:p-2"
+            data-pdf-keep="true"
+            className="bg-white rounded-2xl border border-emerald-200/80 border-s-4 border-s-emerald-600 shadow-2xs p-3 space-y-2 scroll-mt-24 font-sans transition-all duration-300"
           >
             <div className="flex items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-1.5 font-black text-xs px-2.5 py-0.5 rounded-lg bg-emerald-50 text-emerald-950 border border-emerald-200 print:bg-transparent print:border-none print:text-black print:p-0 print:underline">
-                <Stethoscope className="w-3.5 h-3.5 text-[#0B7B5E] print:hidden" />
+              <span className="inline-flex items-center gap-1.5 font-black text-xs px-2.5 py-0.5 rounded-lg bg-emerald-50 text-emerald-950 border border-emerald-200">
+                <Stethoscope className="w-3.5 h-3.5 text-[#0B7B5E]" />
                 <span>1. Kidneys, Loins & Urinary Bladder (KUB):</span>
               </span>
               {!isPrintOnly && (
@@ -2034,21 +1971,16 @@ export function UrologyPaperSheet({
         {/* ============================================================== */}
         {/* الورقة الثانية (Sheet 2): البروستاتا، الذكورة، السونار، التحاليل، التشخيص، الزيارات */}
         {/* ============================================================== */}
-        <div
-          className={`sheet-page-2 ${
-            isPrintOnly
-              ? 'sheet-print-page w-full'
-              : 'space-y-3'
-          } transition-all duration-150 origin-top`}
-        >
+        <div className="space-y-3 print:space-y-2.5 transition-all duration-150 origin-top">
           {/* 4. Prostate (DRE) & External Genitalia (Cyan) */}
           <section
             id="section-prostate"
             dir="ltr"
-            className="bg-white rounded-2xl border border-cyan-200/80 border-s-4 border-s-cyan-600 shadow-2xs p-3 space-y-2 scroll-mt-24 font-sans transition-all duration-300 print:rounded-none print:border print:border-black print:p-2"
+            data-pdf-keep="true"
+            className="bg-white rounded-2xl border border-cyan-200/80 border-s-4 border-s-cyan-600 shadow-2xs p-3 space-y-2 scroll-mt-24 font-sans transition-all duration-300"
           >
             <div className="flex items-center justify-between gap-2">
-              <span className="font-black text-xs inline-block px-2.5 py-0.5 rounded-lg bg-cyan-50 text-cyan-950 border border-cyan-200 print:bg-transparent print:border-none print:text-black print:p-0 print:underline">
+              <span className="font-black text-xs inline-block px-2.5 py-0.5 rounded-lg bg-cyan-50 text-cyan-950 border border-cyan-200">
                 2. Prostate (DRE) & External Genitalia:
               </span>
               {!isPrintOnly && (
@@ -2062,7 +1994,7 @@ export function UrologyPaperSheet({
               )}
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-[11.5px]">
+            <div className="grid grid-cols-1 sm:grid-cols-2 print:grid-cols-2 gap-2.5 text-[11.5px]">
               <label className="block space-y-0.5">
                 <span className="font-black text-[10.5px] text-slate-700 block">Prostate Size (DRE):</span>
                 <PaperTextarea
@@ -2117,10 +2049,11 @@ export function UrologyPaperSheet({
           <section
             id="section-scrotum"
             dir="ltr"
-            className="bg-white rounded-2xl border border-indigo-200/80 border-s-4 border-s-indigo-600 shadow-2xs p-3 space-y-2 scroll-mt-24 font-sans transition-all duration-300 print:rounded-none print:border print:border-black print:p-2"
+            data-pdf-keep="true"
+            className="bg-white rounded-2xl border border-indigo-200/80 border-s-4 border-s-indigo-600 shadow-2xs p-3 space-y-2 scroll-mt-24 font-sans transition-all duration-300"
           >
             <div className="flex items-center justify-between gap-2">
-              <span className="font-black text-xs inline-block px-2.5 py-0.5 rounded-lg bg-indigo-50 text-indigo-950 border border-indigo-200 print:bg-transparent print:border-none print:text-black print:p-0 print:underline">
+              <span className="font-black text-xs inline-block px-2.5 py-0.5 rounded-lg bg-indigo-50 text-indigo-950 border border-indigo-200">
                 3. Scrotum, Testes & Andrology:
               </span>
               {!isPrintOnly && (
@@ -2134,7 +2067,7 @@ export function UrologyPaperSheet({
               )}
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-[11.5px]">
+            <div className="grid grid-cols-1 sm:grid-cols-2 print:grid-cols-2 gap-3 text-[11.5px]">
               <div>
                 <label className="block space-y-0.5">
                   <span className="font-black text-[10.5px] text-slate-700 block">
@@ -2223,11 +2156,11 @@ export function UrologyPaperSheet({
           <section
             id="section-sonar"
             dir="rtl"
-            className="bg-white rounded-2xl border border-cyan-200/80 border-s-4 border-s-cyan-600 shadow-2xs p-3 space-y-2.5 scroll-mt-24 font-sans transition-all duration-300 print:rounded-none print:border print:border-black print:p-2"
+            className="bg-white rounded-2xl border border-cyan-200/80 border-s-4 border-s-cyan-600 shadow-2xs p-3 space-y-2.5 scroll-mt-24 font-sans transition-all duration-300"
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg bg-cyan-50 border border-cyan-200 text-cyan-950">
-                <Waves className="w-3.5 h-3.5 text-cyan-600 print:hidden" />
+                <Waves className="w-3.5 h-3.5 text-cyan-600" />
                 <h2 className="text-xs font-black">
                   4. السونار المباشر والموجات الصوتية ({isAddedNowMode ? 'البيانات الآن' : 'البيانات الحالية'})
                 </h2>
@@ -2337,7 +2270,7 @@ export function UrologyPaperSheet({
             </div>
 
             {/* حقول السونار التفصيلية + التلميح السابق */}
-            <div dir="ltr" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 text-[11.5px]">
+            <div dir="ltr" data-pdf-keep="true" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 print:grid-cols-3 gap-2.5 text-[11.5px]">
               <div>
                 <label className="block space-y-0.5">
                   <span className="font-black text-[10.5px] text-slate-700 block">Rt Kidney US:</span>
@@ -2559,7 +2492,7 @@ export function UrologyPaperSheet({
 
             {/* جدول مقارنة قياسات السونار عبر التواريخ */}
             {ultrasoundHistoryRows.length > 0 && (
-              <div className="rounded-xl border border-cyan-200/75 bg-cyan-50/20 overflow-hidden print:rounded-none print:border-black print:bg-white">
+              <div data-pdf-keep="true" className="rounded-xl border border-cyan-200/75 bg-cyan-50/20 overflow-hidden">
                 <div className="overflow-x-auto">
                   <table className="w-full text-right border-collapse text-[11px]">
                     <thead>
@@ -2665,10 +2598,11 @@ export function UrologyPaperSheet({
           <section
             id="section-investigations"
             dir="ltr"
-            className="bg-white rounded-2xl border border-orange-200/80 border-s-4 border-s-orange-500 shadow-2xs p-3 space-y-2 text-[12px] scroll-mt-24 font-sans transition-all duration-300 print:rounded-none print:border print:border-black print:p-2"
+            data-pdf-keep="true"
+            className="bg-white rounded-2xl border border-orange-200/80 border-s-4 border-s-orange-500 shadow-2xs p-3 space-y-2 text-[12px] scroll-mt-24 font-sans transition-all duration-300"
           >
-            <span className="inline-flex items-center gap-1.5 font-black text-xs px-2.5 py-0.5 rounded-lg bg-orange-50 text-orange-950 border border-orange-200 print:bg-transparent print:border-none print:text-black print:p-0 print:underline">
-              <FlaskConical className="w-3.5 h-3.5 text-orange-600 print:hidden" />
+            <span className="inline-flex items-center gap-1.5 font-black text-xs px-2.5 py-0.5 rounded-lg bg-orange-50 text-orange-950 border border-orange-200">
+              <FlaskConical className="w-3.5 h-3.5 text-orange-600" />
               <span>Investigations (التحاليل والأشعة):</span>
             </span>
 
@@ -2845,11 +2779,12 @@ export function UrologyPaperSheet({
           <section
             id="section-diagnosis"
             dir="rtl"
-            className="bg-white rounded-2xl border border-purple-200/80 border-s-4 border-s-purple-600 shadow-2xs p-3 space-y-2.5 scroll-mt-24 font-sans transition-all duration-300 print:rounded-none print:border print:border-black print:p-2"
+            data-pdf-keep="true"
+            className="bg-white rounded-2xl border border-purple-200/80 border-s-4 border-s-purple-600 shadow-2xs p-3 space-y-2.5 scroll-mt-24 font-sans transition-all duration-300"
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-1.5 font-black text-xs px-2.5 py-0.5 rounded-lg bg-purple-50 text-purple-950 border border-purple-200 print:bg-transparent print:border-none print:text-black print:p-0 print:underline">
-                <FileText className="w-3.5 h-3.5 text-purple-600 print:hidden" />
+              <span className="inline-flex items-center gap-1.5 font-black text-xs px-2.5 py-0.5 rounded-lg bg-purple-50 text-purple-950 border border-purple-200">
+                <FileText className="w-3.5 h-3.5 text-purple-600" />
                 <span>
                   Diagnosis, Treatment & Plan ({isAddedNowMode ? 'البيانات الآن' : 'الزيارة الحالية'}):
                 </span>
@@ -2866,8 +2801,8 @@ export function UrologyPaperSheet({
               )}
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-4 gap-2 text-xs">
-              <div className="md:col-span-3 space-y-0.5">
+            <div className="grid grid-cols-1 md:grid-cols-4 print:grid-cols-4 gap-2 text-xs">
+              <div className="md:col-span-3 print:col-span-3 space-y-0.5">
                 <label className="block space-y-0.5">
                   <span className="text-[10.5px] font-black text-slate-600 block">
                     التشخيص الطبي (Diagnosis):
@@ -2929,7 +2864,7 @@ export function UrologyPaperSheet({
             </div>
 
             {/* Procedures / Operations & Stent Data */}
-            <div dir="ltr" className="grid grid-cols-1 md:grid-cols-2 gap-2 text-xs pt-1 border-t border-slate-100">
+            <div dir="ltr" className="grid grid-cols-1 md:grid-cols-2 print:grid-cols-2 gap-2 text-xs pt-1 border-t border-slate-100">
               <div>
                 <label className="block space-y-0.5">
                   <span className="text-[10.5px] font-black text-slate-700 block">
@@ -2973,11 +2908,11 @@ export function UrologyPaperSheet({
           <section
             id="section-visits"
             dir="rtl"
-            className="bg-white rounded-2xl border border-amber-200/80 border-s-4 border-s-amber-500 shadow-2xs p-3 space-y-2 scroll-mt-24 font-sans transition-all duration-300 print:rounded-none print:border print:border-black print:p-2"
+            className="bg-white rounded-2xl border border-amber-200/80 border-s-4 border-s-amber-500 shadow-2xs p-3 space-y-2 scroll-mt-24 font-sans transition-all duration-300"
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-950">
-                <CalendarClock className="w-3.5 h-3.5 text-amber-700 print:hidden" />
+                <CalendarClock className="w-3.5 h-3.5 text-amber-700" />
                 <h2 className="text-xs font-black">
                   5. سجل المريض الكامل بالتاريخ ({unifiedHistoryCards.length})
                 </h2>
@@ -3353,7 +3288,10 @@ export function UrologyPaperSheet({
             )}
 
             {/* توقيع الطبيب عند الطباعة */}
-            <div className="hidden print:flex pt-2 border-t border-black items-center justify-between text-xs font-bold">
+            <div
+              data-pdf-keep="true"
+              className="hidden print:flex mt-2 pt-2 px-3 py-1.5 rounded-xl bg-emerald-50/70 border border-emerald-200 items-center justify-between text-xs font-black text-[#074C3A]"
+            >
               <span>التاريخ: {activeEntryDate}</span>
               <span>توقيع الطبيب: {doctor?.name || 'د. إسلام شكري'}</span>
             </div>

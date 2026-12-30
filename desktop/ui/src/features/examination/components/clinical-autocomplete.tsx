@@ -457,7 +457,7 @@ export function ClinicalAutocompleteTextarea({
           fontWeight: 700,
           minHeight: `${rows * Math.round(baseFontSize * 1.48 * scale)}px`,
         }}
-        className={`w-full border-b border-dotted border-black bg-transparent px-1 py-0.5 font-bold text-slate-900 whitespace-pre-wrap break-words ${className}`}
+        className={`w-full rounded-xl border border-slate-200 bg-white px-2.5 py-1 font-bold text-slate-900 whitespace-pre-wrap break-words ${className}`}
       >
         {value || ''}
       </div>

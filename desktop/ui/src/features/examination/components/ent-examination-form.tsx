@@ -10,7 +10,7 @@ import {
   Save,
   CheckCircle2,
   Printer,
-  FileDown,
+  Share2,
   Stethoscope,
   Pill,
   FileText,
@@ -42,6 +42,7 @@ import {
 } from '../utils/reception-notes';
 import { UrologyPaperSheet } from './urology-paper-sheet';
 import { ExamJumpSidebar } from './exam-jump-sidebar';
+import { ExamPdfShareModal, type ExportedExamPdfInfo } from './exam-pdf-share-modal';
 import { PrescriptionView, PrintablePrescriptionSlip } from './prescription-view';
 import { emitClinicSyncEvent } from '@/shared/utils/search.utils';
 import { syncUntrackedClinicNotes } from '../utils/saved-notes';
@@ -327,6 +328,8 @@ export function EntExaminationForm({
   const [isAdmitting, setIsAdmitting] = useState(false);
   const [isPrintExamMounted, setIsPrintExamMounted] = useState(false);
   const [isExportingPdf, setIsExportingPdf] = useState(false);
+  const [sharePdfModalOpen, setSharePdfModalOpen] = useState(false);
+  const [exportedPdfInfo, setExportedPdfInfo] = useState<ExportedExamPdfInfo | null>(null);
   const [currentStatus, setCurrentStatus] = useState<string>(appointment?.status || 'IN_PROGRESS');
   const [lastSavedTime, setLastSavedTime] = useState<string | null>(null);
   const [patientRxHistory, setPatientRxHistory] = useState<any[]>([]);
@@ -852,7 +855,7 @@ export function EntExaminationForm({
     }, 120);
   };
 
-  // تصدير ورقة الكشف كملف PDF جاهز للإرسال السريع عبر واتساب
+  // تصدير فوري لورقة الكشف PDF (بنفس شكل الشاشة بالضبط) وفتح نافذة المشاركة (واتساب / تليجرام / فلاشة USB)
   const handleExportExamPdf = async () => {
     if (isExportingPdf) return;
     setIsExportingPdf(true);
@@ -875,28 +878,23 @@ export function EntExaminationForm({
       if (typeof document !== 'undefined' && (document as any).fonts?.ready) {
         await (document as any).fonts.ready.catch(() => {});
       }
-      await new Promise((r) => setTimeout(r, 180));
+      await new Promise((r) => setTimeout(r, 200));
 
       const electronApi = (window as any).electronAPI;
       if (electronApi?.exportCurrentWindowPdf) {
         const res = await electronApi.exportCurrentWindowPdf({
           defaultFileName,
-          openFolder: true,
+          autoSave: true,
+          openFolder: false,
         });
-        if (res?.success) {
-          toast.success(
-            tr(
-              'تم حفظ ورقة الكشف PDF وفتح المجلد — اسحب الملف مباشرة إلى واتساب ✓',
-              'Examination PDF saved & folder opened — drag it straight into WhatsApp ✓'
-            ),
-            {
-              duration: 7000,
-              action: {
-                label: tr('فتح واتساب ويب', 'Open WhatsApp Web'),
-                onClick: () => window.open('https://web.whatsapp.com', '_blank'),
-              },
-            }
-          );
+        if (res?.success && res?.filePath) {
+          setExportedPdfInfo({
+            filePath: res.filePath,
+            fileName: res.fileName || defaultFileName,
+            sizeBytes: res.sizeBytes,
+            copiedToClipboard: Boolean(res.copiedToClipboard),
+          });
+          setSharePdfModalOpen(true);
         } else if (!res?.canceled) {
           toast.error(
             res?.error ||
@@ -908,8 +906,8 @@ export function EntExaminationForm({
         document.title = defaultFileName.replace(/\.pdf$/i, '');
         toast.info(
           tr(
-            'اختر "Save as PDF" من نافذة الطباعة لحفظ ورقة الكشف ومشاركتها عبر واتساب',
-            'Choose "Save as PDF" in the print dialog to export and share via WhatsApp'
+            'اختر "Save as PDF" من نافذة الطباعة لحفظ ورقة الكشف ومشاركتها',
+            'Choose "Save as PDF" in the print dialog to save and share'
           )
         );
         window.print();
@@ -918,7 +916,7 @@ export function EntExaminationForm({
         }, 1000);
       }
     } catch {
-      toast.error(tr('حدث خطأ أثناء تصدير ورقة الكشف PDF', 'Error exporting examination PDF'));
+      toast.error(tr('حدث خطأ أثناء تجهيز ملف الـ PDF', 'Error generating examination PDF'));
     } finally {
       setIsPrintExamMounted(false);
       setIsExportingPdf(false);
@@ -965,9 +963,13 @@ export function EntExaminationForm({
       }, 1500);
       if (focusSelector) {
         setTimeout(() => {
-          const input = el.querySelector<HTMLInputElement | HTMLTextAreaElement>(focusSelector);
-          if (input) input.focus();
-        }, 350);
+          const nodes = el.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(focusSelector);
+          const input =
+            sectionId === 'section-visits' && nodes.length > 0
+              ? nodes[nodes.length - 1]
+              : nodes[0];
+          if (input) input.focus({ preventScroll: true });
+        }, 120);
       }
     };
 
@@ -1195,13 +1197,13 @@ export function EntExaminationForm({
                 onClick={() => void handleExportExamPdf()}
                 disabled={isExportingPdf}
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-[#074C3A] text-xs font-black transition-all shadow-2xs cursor-pointer disabled:opacity-60 whitespace-nowrap"
-                title={tr('تصدير ورقة الكشف كملف PDF لمشاركتها سريعاً على واتساب', 'Export examination sheet as PDF to share on WhatsApp')}
+                title={tr('تحميل فوري لورقة الكشف PDF ومشاركتها عبر واتساب أو تليجرام أو الفلاشة', 'Instant PDF download & share via WhatsApp, Telegram, or USB')}
               >
-                <FileDown className={`w-3.5 h-3.5 text-emerald-700 ${isExportingPdf ? 'animate-bounce' : ''}`} />
+                <Share2 className="w-3.5 h-3.5 text-emerald-700" />
                 <span>
                   {isExportingPdf
-                    ? tr('جاري التصدير...', 'Exporting...')
-                    : tr('تصدير PDF (واتساب)', 'Export PDF')}
+                    ? tr('جاري التجهيز...', 'Generating PDF...')
+                    : tr('مشاركة PDF', 'Share PDF')}
                 </span>
               </button>
             )}
@@ -1295,13 +1297,13 @@ export function EntExaminationForm({
                   onClick={() => void handleExportExamPdf()}
                   disabled={isExportingPdf}
                   className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-teal-300 bg-teal-50/90 hover:bg-teal-100 text-teal-900 text-xs font-black transition-all shadow-2xs cursor-pointer disabled:opacity-60"
-                  title={tr('تصدير ورقة الكشف كملف PDF لمشاركتها سريعاً على واتساب', 'Export examination sheet as PDF for WhatsApp')}
+                  title={tr('تحميل فوري لورقة الكشف PDF ومشاركتها عبر واتساب أو تليجرام أو الفلاشة', 'Instant PDF download & share via WhatsApp, Telegram, or USB')}
                 >
-                  <FileDown className="w-4 h-4 text-teal-700" />
+                  <Share2 className="w-4 h-4 text-teal-700" />
                   <span>
                     {isExportingPdf
-                      ? tr('جاري التصدير...', 'Exporting PDF...')
-                      : tr('تصدير PDF للمشاركة (واتساب)', 'Export PDF (WhatsApp)')}
+                      ? tr('جاري التجهيز...', 'Generating PDF...')
+                      : tr('مشاركة ورقة الكشف PDF (واتساب / تليجرام / فلاشة)', 'Share Exam PDF (WhatsApp / Telegram / USB)')}
                   </span>
                 </button>
 
@@ -1371,10 +1373,10 @@ export function EntExaminationForm({
       {/* 4. قسم الطباعة المخصص (@media print)                           */}
       {/* ============================================================== */}
 
-      {/* هدف الطباعة 1: شيت الكشف الطبي طبق الأصل (ورقتين وش وضهر A4) - يُركّب عند الطباعة فقط */}
+      {/* هدف الطباعة 1: شيت الكشف الطبي للمسالك البولية مطابق 100% لشكل الشاشة */}
       {printTarget === 'exam' && isPrintExamMounted && (
         <div
-          className="hidden print:block print:w-full print:m-0 print:p-0 exam-color-scope"
+          className="hidden print:block print:w-full print:m-0 print:p-0 exam-color-scope exam-exact-pdf"
           style={examColorScopeStyle}
           data-has-custom-input-color={examTextColor ? 'true' : undefined}
           data-has-custom-label-color={examLabelColor ? 'true' : undefined}
@@ -1382,48 +1384,27 @@ export function EntExaminationForm({
           <style dangerouslySetInnerHTML={{ __html: `
             @page {
               size: A4 portrait;
-              margin: 4mm 5mm;
+              margin: 6mm 6mm;
             }
             @media print {
               html, body {
                 width: 100% !important;
-                height: 100% !important;
+                height: auto !important;
                 margin: 0 !important;
                 padding: 0 !important;
-                background: #ffffff !important;
-                background-color: #ffffff !important;
+                background: #F8FBF9 !important;
+                background-color: #F8FBF9 !important;
                 -webkit-print-color-adjust: exact !important;
                 print-color-adjust: exact !important;
                 overflow: visible !important;
               }
-              .sheet-print-page {
-                width: 100% !important;
-                height: calc(297mm - 8mm) !important;
-                max-height: calc(297mm - 8mm) !important;
-                min-height: calc(297mm - 8mm) !important;
-                box-sizing: border-box !important;
-                page-break-inside: avoid !important;
+              .exam-exact-pdf {
+                zoom: 0.88;
+              }
+              .exam-exact-pdf [data-pdf-keep="true"],
+              .exam-exact-pdf tr {
                 break-inside: avoid !important;
-                overflow: hidden !important;
-                border: 2px solid #000000 !important;
-                background: #ffffff !important;
-                padding: 4mm 5mm !important;
-                margin: 0 !important;
-                display: flex !important;
-                flex-direction: column !important;
-                justify-content: space-between !important;
-              }
-              .sheet-page-1 {
-                page-break-after: always !important;
-                break-after: page !important;
-                page-break-before: avoid !important;
-                break-before: avoid !important;
-              }
-              .sheet-page-2 {
-                page-break-before: always !important;
-                break-before: page !important;
-                page-break-after: avoid !important;
-                break-after: avoid !important;
+                page-break-inside: avoid !important;
               }
             }
           `}} />
@@ -1441,6 +1422,16 @@ export function EntExaminationForm({
           />
         </div>
       )}
+
+      {/* نافذة المشاركة الفورية بعد التصدير التلقائي (واتساب / تليجرام / فلاشة USB / معاينة) */}
+      <ExamPdfShareModal
+        isOpen={sharePdfModalOpen}
+        onClose={() => setSharePdfModalOpen(false)}
+        pdfInfo={exportedPdfInfo}
+        patientName={effectivePatient?.fullName || patient?.fullName}
+        patientPhone={effectivePatient?.phone || patient?.phone}
+        clinicLabel="عيادة د. إسلام شكري — المسالك البولية"
+      />
 
       {/* هدف الطباعة 2: الروشتة الطبية الرسمية للمريض */}
       {printTarget === 'prescription' && (
