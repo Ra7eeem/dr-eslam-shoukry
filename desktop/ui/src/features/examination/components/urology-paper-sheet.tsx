@@ -71,6 +71,12 @@ interface UrologyPaperSheetProps {
     refreshState: () => Promise<void>;
     openFolderInExplorer: () => Promise<void>;
     openFileExternally: (fileName: string) => Promise<void>;
+    deleteFilesFromSharing?: (
+      fileKeys: string[]
+    ) => Promise<{ deletedCount: number; deletedFolders: number; state: SonarWatchState } | null>;
+    cleanupOldSharingFiles?: (
+      olderThanDays: number
+    ) => Promise<{ deletedCount: number; deletedFolders: number; state: SonarWatchState } | null>;
     markSeen: (fileName?: string) => void;
   };
 }
@@ -2235,6 +2241,7 @@ export function UrologyPaperSheet({
                   setUseGeneralSonarSummary(false);
                 }}
                 onChangeAttached={(next) => setField('sonarMedia', next)}
+                onAfterAttach={onRequestQuickSave}
                 isElectronAvailable={sonarWatcher.isElectronAvailable}
                 watchState={sonarWatcher.state}
                 isWatcherLoading={sonarWatcher.isLoading}
@@ -2245,6 +2252,8 @@ export function UrologyPaperSheet({
                 onRefreshWatcher={sonarWatcher.refreshState}
                 onOpenFolder={sonarWatcher.openFolderInExplorer}
                 onOpenExternal={sonarWatcher.openFileExternally}
+                onDeleteSharingFiles={sonarWatcher.deleteFilesFromSharing}
+                onCleanupOldSharing={sonarWatcher.cleanupOldSharingFiles}
                 onMarkSeen={sonarWatcher.markSeen}
               />
             )}
