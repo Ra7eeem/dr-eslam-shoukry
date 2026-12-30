@@ -449,18 +449,18 @@ export function ClinicalAutocompleteTextarea({
 
   if (readOnly) {
     return (
-      <textarea
-        ref={textareaRef}
-        rows={rows}
-        value={value || ''}
-        readOnly
+      <div
+        data-exam-value="true"
         style={{
           fontSize: `calc(${baseFontSize}px * ${scale})`,
           lineHeight: 1.48,
           fontWeight: 700,
+          minHeight: `${rows * Math.round(baseFontSize * 1.48 * scale)}px`,
         }}
-        className={`w-full rounded-xl border border-slate-200 bg-white px-2.5 py-1 font-bold text-slate-900 focus:outline-none resize-none overflow-hidden print:rounded-none print:border-0 print:border-b print:border-dotted print:border-black print:bg-transparent print:px-1 print:py-0.5 print:placeholder:text-transparent ${className}`}
-      />
+        className={`w-full border-b border-dotted border-black bg-transparent px-1 py-0.5 font-bold text-slate-900 whitespace-pre-wrap break-words ${className}`}
+      >
+        {value || ''}
+      </div>
     );
   }
 
